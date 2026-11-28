@@ -161,7 +161,10 @@
         <svg class="w-3.5 h-3.5 text-amber-400/90" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
           <path stroke-linecap="round" stroke-linejoin="round" d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z" />
         </svg>
-        <span>Eye Level: 5'-10" (1.78 m)</span>
+        <span id="eye-level-label">Eye Level: 5'-10" (1.78 m)</span>
+      </div>
+      <div id="roof-nav-pill" class="hidden hud-glass rounded-xl px-3 py-2 text-[11px] font-medium text-amber-300 border border-amber-400/30 items-center gap-1.5">
+        <span>Roof Crouched 4'-0" POV · Walk straight onto the wide steel stairs ahead to enter the Tank Room</span>
       </div>
     </div>
 
@@ -390,7 +393,8 @@
     const PLAN_L = 53.0;           // 53'-0" North-South total depth
     const PLINTH = 1.5;            // 1'-6" plinth rise above exterior compound ground (GF = 0.0, Ground = -1.5)
     const SLAB_THICK = 0.5;        // 6" RCC intermediate slab thickness
-    const EYE_HEIGHT = 5.833;      // Strictly 5'-10" (1.778 m) human eye level above current floor
+    const EYE_HEIGHT = 5.833;      // Strictly 5'-10" (1.778 m) human eye level above GF & FF
+    const ROOF_EYE_HEIGHT = 4.0;   // 4'-0" (1.22 m) reduced crouched POV on Roof Floor, Metal Stairs & Tank Room
     const PLAYER_RADIUS = 0.68;    // Smooth collision radius (~8.2") for comfortable doorway passage
 
     // Interactive State
@@ -3145,18 +3149,52 @@
       }
       colliders.push({ minX: 24.8, maxX: 26.2, minZ: 1.2, maxZ: 2.6 });
 
-      // Glass Magnetic Whiteboard mounted on South wall (x: 17.8..22.6, below AC clearance)
-      addBox(group, 17.75, 22.65, ffY + 3.15, ffY + 6.45, 14.66, 14.74, MAT.brushedSteel, null, sh);
-      addBox(group, 17.85, 22.55, ffY + 3.25, ffY + 6.35, 14.63, 14.67, MAT.linenWhite, null);
-
       // Main Entry Light & Fan Switchboard inside Home Office near door
       addSwitchboard(group, 14.08, 12.6, ffY, 'E', false, { heightFt: 4.1, switches: 4, sockets: 1 });
+
+      // 6. Merged Former East Bathroom Alcove -> Office Lounge & Meeting Nook (x: 18.917..26.917, z: 14.75..20.25)
+      addBox(group, 20.6, 26.2, ffY + 0.004, ffY + 0.025, 15.2, 19.9, MAT.rugWarm, null, { cast: false, receive: true });
+      // 2-Seater Executive Office Sofa against South alcove wall (z: 18.0..20.22, x: 21.0..26.1)
+      addBox(group, 21.0, 26.1, ffY + 0.22, ffY + 1.32, 18.05, 20.22, MAT.fabricNavy, colliders, sh);
+      addBox(group, 21.0, 26.1, ffY + 1.32, ffY + 2.65, 19.50, 20.22, MAT.fabricNavy, null, sh);
+      addBox(group, 21.0, 21.52, ffY + 1.32, ffY + 1.96, 18.05, 20.22, MAT.fabricNavy, null, sh);
+      addBox(group, 25.58, 26.1, ffY + 1.32, ffY + 1.96, 18.05, 20.22, MAT.fabricNavy, null, sh);
+      for (const px of [22.4, 24.7]) {
+        addBox(group, px - 0.50, px + 0.50, ffY + 1.325, ffY + 2.08, 18.85, 19.45, MAT.accentThrow, null, sh);
+      }
+      // Office Coffee Table in front of lounge sofa (x: 22.3..24.8, z: 15.8..17.1)
+      addBox(group, 22.3, 24.8, ffY + 1.05, ffY + 1.22, 15.8, 17.1, MAT.teakWood, colliders, sh);
+      addBox(group, 22.5, 24.6, ffY, ffY + 1.05, 15.98, 16.92, MAT.anodizedDark, null, sh);
+
+      // Coffee/Water Station Credenza along West Alcove Wall (x: 18.92..20.42, z: 15.1..17.7)
+      addBox(group, 18.92, 20.42, ffY, ffY + 2.65, 15.1, 17.7, MAT.walnutWood, colliders, sh);
+      addBox(group, 20.41, 20.46, ffY + 0.14, ffY + 2.52, 15.20, 16.35, MAT.wardrobeDoor, null);
+      addBox(group, 20.41, 20.46, ffY + 0.14, ffY + 2.52, 16.45, 17.60, MAT.wardrobeDoor, null);
+      // Coffee Maker & Water Dispenser on credenza top + power socket
+      addBox(group, 19.15, 20.10, ffY + 2.65, ffY + 3.55, 15.35, 16.20, MAT.darkAppliance, null, sh);
+      addBox(group, 19.25, 20.05, ffY + 2.65, ffY + 3.95, 16.55, 17.35, MAT.porcelain, null, sh);
+      addBox(group, 19.35, 19.95, ffY + 3.95, ffY + 4.75, 16.65, 17.25, MAT.waterTankBlue, null, sh); // Water dispenser jar
+      addSwitchboard(group, 18.92, 17.95, ffY, 'E', false, { heightFt: 3.1, switches: 2, sockets: 2 });
+
+      // Glass Magnetic Whiteboard mounted cleanly above credenza on West Alcove wall (x: 18.92..19.00, z: 15.1..18.2)
+      addBox(group, 18.92, 19.00, ffY + 4.85, ffY + 7.55, 15.05, 18.15, MAT.brushedSteel, null, sh);
+      addBox(group, 18.98, 19.02, ffY + 4.95, ffY + 7.45, 15.15, 18.05, MAT.linenWhite, null);
+
+      // Tall Executive Filing & Storage Cabinet in SW corner of Lounge Alcove (x: 18.92..20.42, z: 18.2..20.22)
+      addBox(group, 18.92, 20.42, ffY, ffY + 7.40, 18.20, 20.22, MAT.walnutWood, colliders, sh);
+      addBox(group, 20.41, 20.46, ffY + 0.25, ffY + 7.20, 18.30, 19.18, MAT.wardrobeDoor, null);
+      addBox(group, 20.41, 20.46, ffY + 0.25, ffY + 7.20, 19.26, 20.12, MAT.wardrobeDoor, null);
+      addBox(group, 20.46, 20.52, ffY + 3.30, ffY + 4.10, 19.05, 19.12, MAT.brushedSteel, null);
+      addBox(group, 20.46, 20.52, ffY + 3.30, ffY + 4.10, 19.32, 19.39, MAT.brushedSteel, null);
+
+      // Switchboard beside Office Lounge Sofa on South wall (x=21.2, z=20.25)
+      addSwitchboard(group, 21.2, 20.25, ffY, 'N', false, { heightFt: 3.6, switches: 3, sockets: 2 });
     }
 
     function buildAllInteriorFurnitureAndSwitches(group, gfY, ffY, H) {
       const sh = { cast: true, receive: true };
 
-      // GROUND FLOOR & FIRST FLOOR BEDROOMS (FF NE Room converted into Home Office)
+      // GROUND FLOOR & FIRST FLOOR BEDROOMS (FF NE + Former East Toilet -> Expanded L-Shaped Home Office)
       for (const [flY, cols] of [[gfY, collidersGF], [ffY, collidersFF]]) {
         // NW Bedroom (Bed z: 4.75..10.75 -> centerZ = 7.75; North table z: 2.75..4.75; South table z: 10.75..12.75)
         addBedAssembly(group, cols, 0.75, 7.75, flY, 'E');
@@ -3168,16 +3206,18 @@
           addBedAssembly(group, cols, 26.917, 7.75, flY, 'W');
           addWardrobe(group, cols, 14.083, 2.0, 10.0, flY, 'E');
           addSwitchboard(group, 14.08, 12.6, flY, 'E', false, { heightFt: 4.1, switches: 4, sockets: 1 });
+          // GF West & East Bathrooms + Outer Switchboards
+          addBathroomFixtures(group, cols, 0.75, 9.0, 15.25, 20.25, flY, 'W');
+          addBathroomFixtures(group, cols, 18.917, 26.917, 15.25, 20.25, flY, 'E');
+          addSwitchboard(group, 3.8, 14.75, flY, 'N', false, { heightFt: 4.2, switches: 3, sockets: 0 });
+          addSwitchboard(group, 23.7, 14.75, flY, 'N', false, { heightFt: 4.2, switches: 3, sockets: 0 });
         } else {
-          // FF NE Room -> Home Office
+          // FF NE + Reclaimed East Bathroom -> Expanded L-Shaped Home Office & Lounge Nook
           addHomeOfficeFurniture(group, cols, flY);
+          // FF West Bathroom Only
+          addBathroomFixtures(group, cols, 0.75, 9.0, 15.25, 20.25, flY, 'W');
+          addSwitchboard(group, 3.8, 14.75, flY, 'N', false, { heightFt: 4.2, switches: 3, sockets: 0 });
         }
-
-        // Full Bathrooms (West & East Toilets: Sink on Left, WC in Middle, Shower+Glass on Right) + Outer Switchboards
-        addBathroomFixtures(group, cols, 0.75, 9.0, 15.25, 20.25, flY, 'W');
-        addBathroomFixtures(group, cols, 18.917, 26.917, 15.25, 20.25, flY, 'E');
-        addSwitchboard(group, 3.8, 14.75, flY, 'N', false, { heightFt: 4.2, switches: 3, sockets: 0 });
-        addSwitchboard(group, 23.7, 14.75, flY, 'N', false, { heightFt: 4.2, switches: 3, sockets: 0 });
       }
 
       // GF West Toilet Common Lobby Door Outer Switchboard (Central Lobby side, East wall x=9.458)
@@ -3532,12 +3572,12 @@
       // F. FIRST FLOOR TILED FLOORS (Non-Overlapping)
       // -----------------------------------------------------------------------
       addFloorSlab(houseGroup, 0.75, 13.583, 0.75, 14.75, ffY, 0.05, 'vitrified');     // FF NW Bedroom
-      addFloorSlab(houseGroup, 14.083, 26.917, 0.75, 14.75, ffY, 0.05, 'vitrified');   // FF NE Bedroom
+      addFloorSlab(houseGroup, 14.083, 26.917, 0.75, 14.75, ffY, 0.05, 'vitrified');   // FF Home Office (Main)
+      addFloorSlab(houseGroup, 18.917, 26.917, 14.75, 20.25, ffY, 0.05, 'vitrified');  // FF Home Office Lounge (merged former bathroom)
       addFloorSlab(houseGroup, 9.458, 18.458, 14.75, 20.75, ffY, 0.05, 'vitrified');   // FF Central Lobby
       addFloorSlab(houseGroup, 10.25, 26.917, 20.75, 32.5, ffY, 0.05, 'vitrified');    // FF Family Seating & Hall
 
       addFloorSlab(houseGroup, 0.75, 9.0, 14.75, 20.25, ffY, 0.05, 'toilet');          // FF West Toilet
-      addFloorSlab(houseGroup, 18.917, 26.917, 14.75, 20.25, ffY, 0.05, 'toilet');     // FF East Toilet
       addFloorSlab(houseGroup, 0.75, 20.0, 32.5, 46.25, ffY, 0.05, 'outdoor');         // FF Open Terrace
 
       // -----------------------------------------------------------------------
@@ -3571,30 +3611,28 @@
         skirtingSides: [-1], material: MAT.exteriorWall,
         openings: [
           { start: 5.25, end: 10.25, sill: 3.0, top: 7.5, type: 'window', extSide: 1 },
-          { start: 16.75, end: 18.75, sill: 5.5, top: 7.5, type: 'ventilator', extSide: 1 },
+          { start: 16.50, end: 19.00, sill: 3.0, top: 7.5, type: 'window', extSide: 1 },
           { start: 23.75, end: 28.75, sill: 3.0, top: 7.5, type: 'window', extSide: 1 }
         ]
       });
 
       addWallWithOpenings(houseGroup, collidersFF, { axis: 'Z', start: 0.75, end: 14.75, wMin: 13.583, wMax: 14.083, floorY: ffY, height: H, skirtingSides: [-1, 1] });
       addWallWithOpenings(houseGroup, collidersFF, {
-        axis: 'X', start: 0.75, end: 26.917, wMin: 14.75, wMax: 15.25, floorY: ffY, height: H,
+        axis: 'X', start: 0.75, end: 18.917, wMin: 14.75, wMax: 15.25, floorY: ffY, height: H,
         skirtingSides: [-1, 1],
         openings: [
           { start: 4.50, end: 7.00, sill: 0, top: 7.0, type: 'door', swingSide: 1, hingeAtEnd: false },
           { start: 9.80, end: 13.05, sill: 0, top: 7.0, type: 'door', swingSide: -1, hingeAtEnd: true },
-          { start: 14.60, end: 17.85, sill: 0, top: 7.0, type: 'door', swingSide: -1, hingeAtEnd: false },
-          { start: 20.50, end: 23.00, sill: 0, top: 7.0, type: 'door', swingSide: 1, hingeAtEnd: true }
+          { start: 14.60, end: 17.85, sill: 0, top: 7.0, type: 'door', swingSide: -1, hingeAtEnd: false }
         ]
       });
 
       addWallWithOpenings(houseGroup, collidersFF, { axis: 'Z', start: 15.25, end: 20.25, wMin: 9.0, wMax: 9.458, floorY: ffY, height: H, skirtingSides: [-1, 1] });
       addWallWithOpenings(houseGroup, collidersFF, { axis: 'X', start: 0.75, end: 9.458, wMin: 20.25, wMax: 20.75, floorY: ffY, height: H, skirtingSides: [-1, 1] });
-      addWallWithOpenings(houseGroup, collidersFF, { axis: 'Z', start: 15.25, end: 20.25, wMin: 18.458, wMax: 18.917, floorY: ffY, height: H, skirtingSides: [-1, 1] });
+      addWallWithOpenings(houseGroup, collidersFF, { axis: 'Z', start: 14.75, end: 20.25, wMin: 18.458, wMax: 18.917, floorY: ffY, height: H, skirtingSides: [-1, 1] });
       addWallWithOpenings(houseGroup, collidersFF, { axis: 'X', start: 18.458, end: 26.917, wMin: 20.25, wMax: 20.75, floorY: ffY, height: H, skirtingSides: [-1, 1] });
 
       addToiletDado(houseGroup, 0.75, 9.0, 15.25, 20.25, ffY, H);
-      addToiletDado(houseGroup, 18.917, 26.917, 15.25, 20.25, ffY, H);
 
       // FF South Wall separating Family Seating & Stairwell from Open Terrace (W1 keeps 4 ft tiled eave)
       addWallWithOpenings(houseGroup, collidersFF, {
@@ -3735,18 +3773,22 @@
       });
       // Center fan directly over the height-adjustable desk & executive office chair
       addCeilingFan(houseGroup, 24.25, 7.75, ffNE.trayY);
-      addSplitAC(houseGroup, 21.4, 14.75, ffY, H, 'N');
       addRoomLight(houseGroup, 20.5, 7.75, ffNE.trayY - 0.8, 1.25, 24);
 
-      // FF Toilets ceilings + recessed square lamps
+      // FF West Toilet ceiling + recessed square lamps
       const tCeilFF = ffY + H - 0.38;
       addBox(houseGroup, 0.75, 9.0, tCeilFF, ffY + H, 15.25, 20.25, MAT.ceilingDrop, null, { cast: false, receive: true });
       addSquareLamp(houseGroup, 3.0, 17.75, tCeilFF);
       addSquareLamp(houseGroup, 6.7, 17.75, tCeilFF);
 
-      addBox(houseGroup, 18.917, 26.917, tCeilFF, ffY + H, 15.25, 20.25, MAT.ceilingDrop, null, { cast: false, receive: true });
-      addSquareLamp(houseGroup, 21.1, 17.75, tCeilFF);
-      addSquareLamp(houseGroup, 24.7, 17.75, tCeilFF);
+      // Merged Office Lounge Alcove False Ceiling (reclaimed former East Bathroom x: 18.917..26.917, z: 14.75..20.25) + Split AC
+      const ffOffLoungeC = addFalseCeiling(houseGroup, 18.917, 26.917, 14.75, 20.25, ffY, H, 1.2);
+      [20.2, 25.6].forEach((lx) => {
+        addSquareLamp(houseGroup, lx, 15.5, ffOffLoungeC.dropY);
+        addSquareLamp(houseGroup, lx, 19.5, ffOffLoungeC.dropY);
+      });
+      addSplitAC(houseGroup, 23.0, 20.25, ffY, H, 'N');
+      addRoomLight(houseGroup, 22.9, 17.5, ffOffLoungeC.trayY - 0.8, 1.15, 22);
 
       // Full Slab Above First Floor (split cleanly ONLY around stairwell opening x: 0.75..10.25, z: 20.75..31.75)
       addBox(houseGroup, -0.25, PLAN_W + 0.25, roofY, roofY + SLAB_THICK, -0.25, 20.75, MAT.exteriorWall, null, sh);
@@ -3761,12 +3803,12 @@
       addFloorSlab(houseGroup, 0.0, 0.75, 20.75, 31.75, roofLandingY, 0.04, 'toilet');
       addFloorSlab(houseGroup, 0.0, PLAN_W, 31.75, 32.50, roofLandingY, 0.04, 'toilet');
 
-      // Low-eave walkable bounds on the empty Roof Floor (steep 11.2 ft ridge -> comfortable 6.4..11.0 ft standing clearance)
+      // Low-eave walkable bounds on open Roof Floor (calibrated for 4'-0" crouched POV: >= 4.7 ft vertical clearance everywhere)
       collidersROOF.push(
-        { minX: 0.0, maxX: 7.4, minZ: 0.0, maxZ: 20.75 },
-        { minX: 20.2, maxX: PLAN_W, minZ: 0.0, maxZ: 32.85 },
-        { minX: 7.4, maxX: 20.2, minZ: 0.0, maxZ: 7.5 },
-        { minX: 10.4, maxX: 20.2, minZ: 25.0, maxZ: 32.85 }
+        { minX: 0.0, maxX: 5.5, minZ: 0.0, maxZ: 20.75 },
+        { minX: 22.1, maxX: PLAN_W, minZ: 0.0, maxZ: 32.85 },
+        { minX: 5.5, maxX: 22.1, minZ: 0.0, maxZ: 5.6 },
+        { minX: 10.4, maxX: 22.1, minZ: 26.5, maxZ: 32.85 }
       );
 
       const rx1 = -1.75, rx2 = PLAN_W + 1.75;
@@ -3792,10 +3834,10 @@
       addRoomLight(houseGroup, 13.83, 14.5, ridgeY - 1.8, 1.35, 34);
       addRoomLight(houseGroup, 11.8, 21.5, ridgeY - 2.4, 1.05, 28);
 
-      // Stand-Alone Tank Tower bay (x: 3.00..9.80, z: 21.60..29.50) + Attic Stair Dormer Vestibule (x: 7.45..13.35, z: 17.50..21.60)
+      // Stand-Alone Tank Tower bay (x: 3.00..9.80, z: 21.60..29.50) + Attic Stair Dormer Vestibule (x: 7.45..13.75, z: 17.50..21.60)
       const tx1 = 3.00, tx2 = 9.80;
       const tz1 = 21.60, tz2 = 29.50;
-      const dx1 = 7.45, dx2 = 13.35;
+      const dx1 = 7.45, dx2 = 13.75;
       const dz1 = 17.50, dz2 = tz1;
       const roofHoles = [
         [tx1, tx2, tz1, tz2],
@@ -3952,15 +3994,18 @@
       tankLid.position.set(6.40 * FT, (tankSlabY + 4.08) * FT, 25.85 * FT);
       houseGroup.add(tankLid);
 
-      // Direct Straight Axis-Aligned MS Metal Staircase (x: 11.20..13.10, z: 13.60 -> 19.60) + Dormer Steel Bridge Landing (x: 7.50..13.10, z: 19.60..21.60)
+      // Wide Straight Axis-Aligned MS Metal Staircase (x: 10.75..13.35, width 2'-7", z: 13.60 -> 19.60) + Dormer Steel Bridge Landing (x: 7.50..13.35, z: 19.60..21.60)
       const msZ1 = 13.60, msZ2 = 19.60;
-      const msX1 = 11.25, msX2 = 13.05;
+      const msX1 = 10.75, msX2 = 13.35;
       const msSteps = 9;
       const msRise = tankSlabY - roofLandingY; // 5.60 ft
-      // Steel Landing Bridge Platform directly in front of North Tank Gap (x: 7.50..13.10, z: 19.60..21.60)
-      addBox(houseGroup, 7.50, 13.10, tankSlabY - 0.16, tankSlabY, msZ2, tz1, MAT.anodizedDark, null, sh);
-      // Slim interior support post at NE landing corner (reaches tankSlabY cleanly beneath dormer roof!)
-      addBox(houseGroup, 12.88, 13.12, roofLandingY, tankSlabY - 0.16, 21.30, 21.55, MAT.anodizedDark, collidersROOF, sh);
+      // Steel Landing Bridge Platform directly in front of North Tank Gap (x: 7.50..13.35, z: 19.60..21.60)
+      addBox(houseGroup, 7.50, msX2, tankSlabY - 0.16, tankSlabY, msZ2, tz1, MAT.anodizedDark, null, sh);
+      // Slim interior support post at NE landing corner (reaches tankSlabY cleanly beneath dormer roof)
+      addBox(houseGroup, msX2 - 0.22, msX2 + 0.02, roofLandingY, tankSlabY - 0.16, 21.30, 21.55, MAT.anodizedDark, collidersROOF, sh);
+      // Bright Steel & Amber Entry Threshold Plates at the bottom of the Metal Staircase so it is visually unmistakable from Roof Floor
+      addBox(houseGroup, msX1 - 0.20, msX2 + 0.20, roofLandingY, roofLandingY + 0.03, msZ1 - 1.15, msZ1, MAT.anodizedDark, null, { cast: false, receive: true });
+      addBox(houseGroup, msX1, msX2, roofLandingY + 0.03, roofLandingY + 0.045, msZ1 - 0.90, msZ1 - 0.72, MAT.lampOn, null);
       for (let s = 0; s < msSteps; s++) {
         const zA = msZ1 + (s / msSteps) * (msZ2 - msZ1);
         const zB = msZ1 + ((s + 1) / msSteps) * (msZ2 - msZ1);
@@ -3993,11 +4038,11 @@
       // Bridge platform safety pipe guardrail along exposed West/South sides (leaving stair entry z=19.6 & tank gap x=7.50..9.35 open!)
       addBox(houseGroup, 7.50, 7.58, tankSlabY, tankSlabY + 2.65, msZ2, tz1, MAT.brushedSteel, null, sh);
       addBox(houseGroup, 7.50, msX1, tankSlabY + 2.55, tankSlabY + 2.65, msZ2 - 0.04, msZ2 + 0.04, MAT.brushedSteel, null, sh);
-      // Slim side colliders in ROOF mode keeping open walk clear into stair mouth (z: 13.6) while blocking walking sideways into stairs
+      // Outer side colliders strictly outside the 2.60 ft stair mouth so entry at z=13.60 is wide open & effortless
       collidersROOF.push(
-        { minX: msX1 - 0.15, maxX: msX1 + 0.20, minZ: msZ1 + 0.4, maxZ: tz1 },
-        { minX: msX2 - 0.20, maxX: msX2 + 0.15, minZ: msZ1 + 0.4, maxZ: tz1 },
-        { minX: 7.50, maxX: msX1, minZ: msZ2 - 0.1, maxZ: tz1 }
+        { minX: msX1 - 0.25, maxX: msX1, minZ: msZ1 + 0.35, maxZ: tz1 },
+        { minX: msX2, maxX: msX2 + 0.25, minZ: msZ1 + 0.35, maxZ: tz1 },
+        { minX: 7.50, maxX: msX1, minZ: msZ2 - 0.15, maxZ: tz1 }
       );
 
       // Stand-Alone Tank Tower Own 4-Sided Terracotta Tiled Hip Roof (inset neatly with 0.9 ft eaves)
@@ -4165,13 +4210,13 @@
       ff_family:       { x: 16.2, z: 26.8, mode: 'FF', yaw: -1.45, pitch: -0.04, label: 'FF Family Seating' },
       ff_terrace:      { x: 10.4, z: 41.8, mode: 'FF', yaw: -0.18, pitch: 0.03,  label: 'FF Open Terrace' },
       ff_lobby:        { x: 13.9, z: 18.0, mode: 'FF', yaw: 3.14,  pitch: -0.02, label: 'FF Central Lobby' },
-      ff_bed_nw:       { x: 9.6,  z: 11.8, mode: 'FF', yaw: 0.85,  pitch: -0.04, label: 'FF NW Bedroom' },
-      ff_office:       { x: 18.6, z: 10.6, mode: 'FF', yaw: -1.12, pitch: -0.05, label: 'FF Home Office' },
-      ff_toilet_l:     { x: 5.2,  z: 16.5, mode: 'FF', yaw: 3.14,  pitch: -0.08, label: 'FF West Toilet' },
-      ff_toilet_r:     { x: 22.4, z: 16.5, mode: 'FF', yaw: 3.14,  pitch: -0.08, label: 'FF East Toilet' },
-      ff_stair_top:    { x: 11.8, z: 22.5, mode: 'FF', yaw: 1.57,  pitch: -0.18, label: 'Stairwell Landing' },
-      roof_floor:      { x: 12.15, z: 10.8, mode: 'ROOF', yaw: 3.14, pitch: -0.04, label: 'Open Roof Floor & Tank Staircase' },
-      tank_room:       { x: 8.45,  z: 23.0, mode: 'TANK_ROOM', yaw: 0.42, pitch: -0.08, label: 'Tank Tower Chamber' }
+      ff_bed_nw:       { x: 9.6,   z: 11.8, mode: 'FF', yaw: 0.85,  pitch: -0.04, label: 'FF NW Bedroom' },
+      ff_office:       { x: 18.6,  z: 10.6, mode: 'FF', yaw: -1.12, pitch: -0.05, label: 'FF Home Office' },
+      ff_office_lounge:{ x: 21.8,  z: 15.8, mode: 'FF', yaw: -2.40, pitch: -0.05, label: 'FF Office Lounge Nook' },
+      ff_toilet_l:     { x: 5.2,   z: 16.5, mode: 'FF', yaw: 3.14,  pitch: -0.08, label: 'FF West Toilet' },
+      ff_stair_top:    { x: 11.8,  z: 22.5, mode: 'FF', yaw: 1.57,  pitch: -0.18, label: 'Stairwell Landing' },
+      roof_floor:      { x: 12.05, z: 10.2, mode: 'ROOF', yaw: 3.14, pitch: -0.02, label: 'Open Roof Floor & Tank Staircase' },
+      tank_room:       { x: 8.45,  z: 23.0, mode: 'TANK_ROOM', yaw: 0.42, pitch: -0.06, label: 'Tank Tower Chamber' }
     };
 
     function teleportTo(preset) {
@@ -4241,11 +4286,11 @@
       } else if (player.mode === 'ROOF') {
         if (nx < 10.25 && player.x >= 9.75 && nz >= 20.85 && nz <= 24.15) {
           player.mode = 'STAIRS_UP';
-        } else if (nx >= 11.20 && nx <= 13.10 && nz >= 13.55 && player.z < 14.15) {
+        } else if (nx >= 10.60 && nx <= 13.50 && nz >= 13.45 && nz <= 14.55 && player.z < 14.55) {
           player.mode = 'STAIRS_TANK';
         }
       } else if (player.mode === 'STAIRS_TANK') {
-        if (nz < 13.50) {
+        if (nz < 13.35) {
           player.mode = 'ROOF';
           player.floorY = getRoofLandingY();
         } else if (nz > 21.65 && nx >= 7.50 && nx <= 9.35) {
@@ -4307,11 +4352,11 @@
           updateFloorButtons();
         }
       } else if (player.mode === 'STAIRS_TANK') {
-        // Clamp cleanly inside angled metal staircase (z: 13.4..19.6, x: 11.25..13.05) + dormer bridge landing (x: 7.50..13.10, z: 19.6..21.55; tank gap x: 7.50..9.35 opens to 21.75)
+        // Clamp cleanly inside wide angled metal staircase (z: 13.35..19.6, x: 10.75..13.35) + dormer bridge (x: 7.50..13.35, z: 19.6..21.55; tank gap x: 7.50..9.35 opens to 21.75)
         if (nz < 19.60) {
-          nx = Math.max(11.25 + PLAYER_RADIUS * 0.75, Math.min(13.05 - PLAYER_RADIUS * 0.75, nx));
+          nx = Math.max(10.75 + PLAYER_RADIUS * 0.70, Math.min(13.35 - PLAYER_RADIUS * 0.70, nx));
         } else {
-          nx = Math.max(7.50 + PLAYER_RADIUS * 0.65, Math.min(13.05 - PLAYER_RADIUS * 0.65, nx));
+          nx = Math.max(7.50 + PLAYER_RADIUS * 0.65, Math.min(13.35 - PLAYER_RADIUS * 0.65, nx));
           const maxBridgeZ = (nx >= 7.50 && nx <= 9.35) ? 21.75 : 21.55;
           nz = Math.min(maxBridgeZ, nz);
         }
@@ -4331,10 +4376,22 @@
       }
     }
 
+    function getCurrentEyeHeight() {
+      if (player.mode === 'ROOF' || player.mode === 'STAIRS_TANK' || player.mode === 'TANK_ROOM') {
+        return ROOF_EYE_HEIGHT;
+      }
+      if (player.mode === 'STAIRS_UP') {
+        const t = Math.max(0, Math.min(1, (player.floorY - getFFY()) / getFloorToFloor()));
+        const duck = Math.max(0, (t - 0.45) / 0.55);
+        return EYE_HEIGHT + duck * (ROOF_EYE_HEIGHT - EYE_HEIGHT);
+      }
+      return EYE_HEIGHT;
+    }
+
     function syncCameraToPlayer(bobOffsetFt = 0) {
       camera.position.set(
         player.x * FT,
-        (player.floorY + EYE_HEIGHT + bobOffsetFt) * FT,
+        (player.floorY + getCurrentEyeHeight() + bobOffsetFt) * FT,
         player.z * FT
       );
       camera.rotation.set(player.pitch, player.yaw, 0, 'YXZ');
@@ -4378,11 +4435,11 @@
       const fl = player.currentFloor === 1 ? 'FF' : 'GF';
       if (z < 15.0) {
         if (x < 13.83) return `${fl} NW Bedroom • 12'-10" × 14'-0"`;
-        return fl === 'FF' ? `FF Home Office • 12'-10" × 14'-0"` : `GF NE Bedroom • 12'-10" × 14'-0"`;
+        return fl === 'FF' ? `FF Home Office & Lounge • 12'-10" × 19'-6"` : `GF NE Bedroom • 12'-10" × 14'-0"`;
       }
       if (z < 20.5) {
         if (x < 9.25) return player.currentFloor === 0 ? `GF Common & West Toilet • 8'-3" × 5'-0"` : `FF West Toilet • 8'-3" × 5'-0"`;
-        if (x > 18.7) return `${fl} East Toilet • 8'-0" × 5'-0"`;
+        if (x > 18.7) return player.currentFloor === 0 ? `GF East Toilet • 8'-0" × 5'-0"` : `FF Home Office Lounge Nook • 8'-0" × 5'-0"`;
         return `${fl} Central Lobby • 9'-0" × 4'-9"`;
       }
       if (z < 32.1) {
@@ -4401,6 +4458,8 @@
     }
 
     const roomLabelEl = document.getElementById('current-room-label');
+    const eyeLevelLabelEl = document.getElementById('eye-level-label');
+    const roofNavPillEl = document.getElementById('roof-nav-pill');
     let lastRoomText = '';
     function updateRoomHUD() {
       const t = detectCurrentRoom();
@@ -4408,6 +4467,13 @@
         lastRoomText = t;
         roomLabelEl.textContent = t;
       }
+      const curEye = getCurrentEyeHeight();
+      const isRoofZone = viewMode === 'walkthrough' && curEye < 5.0;
+      eyeLevelLabelEl.textContent = isRoofZone
+        ? `Eye Level: 4'-0" (1.22 m • Crouched)`
+        : `Eye Level: 5'-10" (1.78 m)`;
+      roofNavPillEl.classList.toggle('hidden', viewMode !== 'walkthrough' || player.mode !== 'ROOF');
+      roofNavPillEl.classList.toggle('flex', viewMode === 'walkthrough' && player.mode === 'ROOF');
     }
 
     // =========================================================================
@@ -4482,13 +4548,20 @@
         lbl("12'10\"×14'", 20.5, 8.8, 6.5, '#94a3b8');
       }
 
-      // Toilets & Lobby
+      // Toilets, Lobby & FF Merged Office Lounge Nook
       box(0.75, 15.25, 8.25, 5.0, '#172033', '#64748b');
       box(9.46, 15.25, 9.0, 5.5, '#1e293b', '#64748b');
-      box(18.92, 15.25, 8.0, 5.0, '#172033', '#64748b');
+      if (!isFF) {
+        box(18.92, 15.25, 8.0, 5.0, '#172033', '#64748b');
+        lbl('TOILET', 22.92, 17.75, 6.8);
+      } else {
+        box(18.92, 14.75, 8.0, 5.5, '#1e293b', '#94a3b8');
+        box(21.0, 18.05, 5.1, 2.17, 'rgba(34,56,77,0.72)', 'rgba(96,165,250,0.45)');
+        box(18.92, 15.1, 1.5, 5.1, 'rgba(148,163,184,0.25)', null);
+        lbl('LOUNGE', 23.0, 16.5, 6.6, '#f8fafc');
+      }
       lbl('TOILET', 4.88, 17.75, 6.8);
       lbl('LOBBY', 13.96, 17.75, 6.8);
-      lbl('TOILET', 22.92, 17.75, 6.8);
 
       // Stairwell
       box(0.75, 20.75, 9.5, 11.0, '#151e2e', '#94a3b8');
@@ -4595,7 +4668,7 @@
         key = fx < 13.8 ? (isFF ? 'ff_bed_nw' : 'gf_bed_nw') : (isFF ? 'ff_office' : 'gf_bed_ne');
       } else if (fz < 20.5) {
         if (fx < 9.3) key = isFF ? 'ff_toilet_l' : 'gf_toilet_l';
-        else if (fx > 18.6) key = isFF ? 'ff_toilet_r' : 'gf_toilet_r';
+        else if (fx > 18.6) key = isFF ? 'ff_office_lounge' : 'gf_toilet_r';
         else key = isFF ? 'ff_lobby' : 'gf_lobby';
       } else if (fz < 32.1) {
         if (fx < 10.2) key = isFF ? 'ff_stair_top' : (fz < 24.4 ? 'gf_store' : 'gf_stair_bot');
