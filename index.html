@@ -187,6 +187,9 @@
         <button id="btn-floor-ff" class="px-3 py-1.5 rounded-lg text-xs font-semibold transition-all text-slate-300 hover:text-white">
           First Floor
         </button>
+        <button id="btn-floor-roof" class="px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-all text-slate-300 hover:text-white">
+          Roof Floor
+        </button>
       </div>
 
       <div class="hidden sm:block h-5 w-px bg-white/15"></div>
@@ -403,16 +406,18 @@
     // Exterior 3D Orbit State (target in feet, spherical coords around center of house)
     const orbitState = {
       targetX: PLAN_W * 0.5,
-      targetY: 11.0,
+      targetY: 13.5,
       targetZ: PLAN_L * 0.5,
       azimuth: 0.68,       // Front-East 3/4 isometric angle
       polar: 1.18,         // Elevation angle from vertical
-      radius: 78.0         // Distance in feet
+      radius: 84.0         // Distance in feet
     };
 
     function getGFY() { return 0.0; }
     function getFloorToFloor() { return ceilingHeight + SLAB_THICK; }
     function getFFY() { return ceilingHeight + SLAB_THICK; }
+    function getRoofLandingY() { return getFFY() + getFloorToFloor(); }
+    function getTankFloorY() { return getRoofLandingY() + 5.60; }
 
     function formatFeetInches(ftVal) {
       const totalInches = Math.round(ftVal * 12);
@@ -1174,6 +1179,12 @@
         roughness: 0.94,
         metalness: 0.0
       }),
+      // Clean flat cream plaster (for extruded spandrel walls without box UV AO banding)
+      ivoryFlat: new THREE.MeshStandardMaterial({
+        color: 0xede4d0,
+        roughness: 0.88,
+        metalness: 0.0
+      }),
       // Concrete structural slab / exterior cornice
       concreteSlab: new THREE.MeshStandardMaterial({
         color: 0xbcb6ab,
@@ -1278,7 +1289,16 @@
       dadoBorder: new THREE.MeshStandardMaterial({ color: 0x4b4640, roughness: 0.38, metalness: 0.08 }),
       // Furniture, Upholstery, Porcelain & Appliance Materials
       fabricBeige: new THREE.MeshStandardMaterial({ color: 0xd5cab8, roughness: 0.88, metalness: 0.0 }),
+      fabricNavy: new THREE.MeshStandardMaterial({ color: 0x22384d, roughness: 0.86, metalness: 0.0 }),
       fabricSlate: new THREE.MeshStandardMaterial({ color: 0x5c6470, roughness: 0.86, metalness: 0.0 }),
+      officeMesh: new THREE.MeshStandardMaterial({ color: 0x1d232b, roughness: 0.72, metalness: 0.08 }),
+      monitorDisplay: new THREE.MeshStandardMaterial({ color: 0x182636, emissive: 0x1e3a5f, emissiveIntensity: 0.52, roughness: 0.14, metalness: 0.12 }),
+      waterTankBlue: new THREE.MeshStandardMaterial({ color: 0x25537a, roughness: 0.40, metalness: 0.08 }),
+      bookTerracotta: new THREE.MeshStandardMaterial({ color: 0x9c4836, roughness: 0.72 }),
+      bookNavy: new THREE.MeshStandardMaterial({ color: 0x2b4360, roughness: 0.72 }),
+      bookSage: new THREE.MeshStandardMaterial({ color: 0x4c6b58, roughness: 0.72 }),
+      bookOchre: new THREE.MeshStandardMaterial({ color: 0xb08944, roughness: 0.72 }),
+      plantLeaf: new THREE.MeshStandardMaterial({ color: 0x3b6e3e, roughness: 0.68 }),
       linenWhite: new THREE.MeshStandardMaterial({ color: 0xf4f1ea, roughness: 0.85, metalness: 0.0 }),
       accentThrow: new THREE.MeshStandardMaterial({ color: 0x8f6b4e, roughness: 0.84, metalness: 0.0 }),
       creamCabinet: new THREE.MeshStandardMaterial({ color: 0xe7dfd1, roughness: 0.45, metalness: 0.04 }),
@@ -1530,6 +1550,8 @@
     let houseGroup = null;
     let collidersGF = [];
     let collidersFF = [];
+    let collidersROOF = [];
+    let collidersTANK = [];
     let fanRotors = [];
     let lampMeshes = [];
     let coveMeshes = [];
@@ -1550,6 +1572,8 @@
       reflectiveFloors = [];
       collidersGF = [];
       collidersFF = [];
+      collidersROOF = [];
+      collidersTANK = [];
       fanRotors = [];
       lampMeshes = [];
       coveMeshes = [];
@@ -1839,6 +1863,80 @@
       group.add(shellMesh);
     }
 
+    // Clip a planar convex roof face polygon (XZ) cleanly around rectangular holes (exact Sutherland-Hodgman cell cut)
+    function addClippedRoofFace(group, polyXZ, holesXZ, yFn, thickFt, topMat, botMat, tileSpanFt = 4.2) {
+      const clipHalf = (pts, pred, inter) => {
+        if (!pts.length) return [];
+        const out = [];
+        for (let i = 0; i < pts.length; i++) {
+          const a = pts[i], b = pts[(i + 1) % pts.length];
+          const ia = pred(a), ib = pred(b);
+          if (ia && ib) out.push(b);
+          else if (ia && !ib) out.push(inter(a, b));
+          else if (!ia && ib) { out.push(inter(a, b)); out.push(b); }
+        }
+        return out;
+      };
+      const xsSet = new Set(), zsSet = new Set();
+      polyXZ.forEach(([x, z]) => { xsSet.add(x); zsSet.add(z); });
+      holesXZ.forEach(([hx1, hx2, hz1, hz2]) => { xsSet.add(hx1); xsSet.add(hx2); zsSet.add(hz1); zsSet.add(hz2); });
+      const xs = Array.from(xsSet).sort((a, b) => a - b);
+      const zs = Array.from(zsSet).sort((a, b) => a - b);
+      const vertsTop = [], uvsTop = [], idxTop = [], vertsBot = [];
+      let vBase = 0;
+
+      for (let ix = 0; ix < xs.length - 1; ix++) {
+        for (let iz = 0; iz < zs.length - 1; iz++) {
+          const gx1 = xs[ix], gx2 = xs[ix + 1], gz1 = zs[iz], gz2 = zs[iz + 1];
+          if (gx2 - gx1 < 0.005 || gz2 - gz1 < 0.005) continue;
+          let cell = clipHalf(polyXZ, (p) => p[0] >= gx1 - 1e-6, (a, b) => [gx1, a[1] + ((gx1 - a[0]) / (b[0] - a[0])) * (b[1] - a[1])]);
+          cell = clipHalf(cell, (p) => p[0] <= gx2 + 1e-6, (a, b) => [gx2, a[1] + ((gx2 - a[0]) / (b[0] - a[0])) * (b[1] - a[1])]);
+          cell = clipHalf(cell, (p) => p[1] >= gz1 - 1e-6, (a, b) => [a[0] + ((gz1 - a[1]) / (b[1] - a[1])) * (b[0] - a[0]), gz1]);
+          cell = clipHalf(cell, (p) => p[1] <= gz2 + 1e-6, (a, b) => [a[0] + ((gz2 - a[1]) / (b[1] - a[1])) * (b[0] - a[0]), gz2]);
+          if (cell.length < 3) continue;
+          const mx = cell.reduce((s, p) => s + p[0], 0) / cell.length;
+          const mz = cell.reduce((s, p) => s + p[1], 0) / cell.length;
+          if (holesXZ.some(([hx1, hx2, hz1, hz2]) => mx > hx1 && mx < hx2 && mz > hz1 && mz < hz2)) continue;
+
+          // Ensure CCW winding for +Y upward normal (in XZ: x*dz - z*dx signed area > 0 corresponds to (p1-p0)x(p2-p0) having +Y when shoelace <= 0)
+          const pts3 = cell.map(([x, z]) => [x, yFn(x, z), z]);
+          const e1x = pts3[1][0] - pts3[0][0], e1z = pts3[1][2] - pts3[0][2];
+          const e2x = pts3[2][0] - pts3[0][0], e2z = pts3[2][2] - pts3[0][2];
+          if (e1z * e2x - e1x * e2z < 0) pts3.reverse();
+
+          for (const p of pts3) {
+            vertsTop.push(p[0] * FT, p[1] * FT, p[2] * FT);
+            uvsTop.push((p[0] + p[2]) / tileSpanFt, p[1] / (tileSpanFt * 0.55));
+          }
+          for (let k = 1; k < pts3.length - 1; k++) idxTop.push(vBase, vBase + k, vBase + k + 1);
+          vBase += pts3.length;
+
+          for (let k = 1; k < pts3.length - 1; k++) {
+            const a = pts3[0], b = pts3[k + 1], c = pts3[k];
+            vertsBot.push(a[0] * FT, (a[1] - thickFt) * FT, a[2] * FT, b[0] * FT, (b[1] - thickFt) * FT, b[2] * FT, c[0] * FT, (c[1] - thickFt) * FT, c[2] * FT);
+          }
+        }
+      }
+      if (vertsTop.length) {
+        const tg = new THREE.BufferGeometry();
+        tg.setAttribute('position', new THREE.Float32BufferAttribute(vertsTop, 3));
+        tg.setAttribute('uv', new THREE.Float32BufferAttribute(uvsTop, 2));
+        tg.setIndex(idxTop);
+        tg.computeVertexNormals();
+        const tm = new THREE.Mesh(tg, topMat);
+        tm.castShadow = true; tm.receiveShadow = true;
+        group.add(tm);
+      }
+      if (vertsBot.length) {
+        const bg = new THREE.BufferGeometry();
+        bg.setAttribute('position', new THREE.Float32BufferAttribute(vertsBot, 3));
+        bg.computeVertexNormals();
+        const bm = new THREE.Mesh(bg, botMat);
+        bm.castShadow = true; bm.receiveShadow = true;
+        group.add(bm);
+      }
+    }
+
     // Build a 4 ft sloped terracotta-tiled window eave (chhajja) + side brackets
     function addWindowEave(group, axis, wallMin, wallMax, openStart, openEnd, yTop, extSide) {
       const eaveProj = 4.0;   // Exact 4 ft outward projection as requested
@@ -2096,9 +2194,10 @@
       group.add(g);
     }
 
-    // Toilet Ceramic Dado Wall Cladding (up to 7'-0" high with dark border strip on all walls)
-    function addToiletDado(group, minX, maxX, minZ, maxZ, floorY, wallH) {
+    // Toilet Ceramic Dado Wall Cladding (up to 7'-0" high with dark border strip; respects East common door if present)
+    function addToiletDado(group, minX, maxX, minZ, maxZ, floorY, wallH, eastDoorSpan = null) {
       const dadoH = Math.min(7.0, wallH - 0.5);
+      const sideDadoH = Math.min(5.3, dadoH);
       const t = 0.022;
       const sh = { cast: false, receive: true };
       const wX = maxX - minX;
@@ -2107,15 +2206,29 @@
       const mX = makeDadoWallMat(wX, dadoH);
       const mZ = makeDadoWallMat(dZ, dadoH);
 
-      // South, West (below ventilator), East (below ventilator), and North wall dado panels
+      // South wall dado + cap
       addBox(group, minX, maxX, floorY, floorY + dadoH, maxZ - t, maxZ, mX, null, sh);
-      addBox(group, minX, minX + t, floorY, floorY + Math.min(5.3, dadoH), minZ, maxZ, mZ, null, sh);
-      addBox(group, maxX - t, maxX, floorY, floorY + Math.min(5.3, dadoH), minZ, maxZ, mZ, null, sh);
-
-      // Dark stone border cap at top of dado
       addBox(group, minX, maxX, floorY + dadoH, floorY + dadoH + 0.08, maxZ - t - 0.01, maxZ, MAT.dadoBorder, null, sh);
-      addBox(group, minX, minX + t + 0.01, floorY + Math.min(5.3, dadoH), floorY + Math.min(5.3, dadoH) + 0.07, minZ, maxZ, MAT.dadoBorder, null, sh);
-      addBox(group, maxX - t - 0.01, maxX, floorY + Math.min(5.3, dadoH), floorY + Math.min(5.3, dadoH) + 0.07, minZ, maxZ, MAT.dadoBorder, null, sh);
+
+      // West wall dado + cap (below ventilator)
+      addBox(group, minX, minX + t, floorY, floorY + sideDadoH, minZ, maxZ, mZ, null, sh);
+      addBox(group, minX, minX + t + 0.01, floorY + sideDadoH, floorY + sideDadoH + 0.07, minZ, maxZ, MAT.dadoBorder, null, sh);
+
+      // East wall dado + cap (split cleanly around East common door if present)
+      if (eastDoorSpan) {
+        const [d1, d2] = eastDoorSpan;
+        if (d1 > minZ + 0.05) {
+          addBox(group, maxX - t, maxX, floorY, floorY + sideDadoH, minZ, d1, mZ, null, sh);
+          addBox(group, maxX - t - 0.01, maxX, floorY + sideDadoH, floorY + sideDadoH + 0.07, minZ, d1, MAT.dadoBorder, null, sh);
+        }
+        if (maxZ > d2 + 0.05) {
+          addBox(group, maxX - t, maxX, floorY, floorY + sideDadoH, d2, maxZ, mZ, null, sh);
+          addBox(group, maxX - t - 0.01, maxX, floorY + sideDadoH, floorY + sideDadoH + 0.07, d2, maxZ, MAT.dadoBorder, null, sh);
+        }
+      } else {
+        addBox(group, maxX - t, maxX, floorY, floorY + sideDadoH, minZ, maxZ, mZ, null, sh);
+        addBox(group, maxX - t - 0.01, maxX, floorY + sideDadoH, floorY + sideDadoH + 0.07, minZ, maxZ, MAT.dadoBorder, null, sh);
+      }
     }
 
     // =========================================================================
@@ -2318,18 +2431,17 @@
     }
 
     // =========================================================================
-    // 9. U-SHAPED GRANITE & IVORY STAIRCASE + UNDER-STAIR TOILET & STORE
+    // 9. U-SHAPED GRANITE & IVORY STAIRCASE + UNDER-STAIR STORE + UPPER FLIGHT
     // =========================================================================
-    function getStairElevation(x, z) {
-      const gfY = getGFY();
+    function getStairElevation(x, z, baseY = getGFY()) {
       const rise = getFloorToFloor();
-      const ySW = gfY + (7 / 18) * rise;
-      const yNW = gfY + (11 / 18) * rise;
+      const ySW = baseY + (7 / 18) * rise;
+      const yNW = baseY + (11 / 18) * rise;
 
       // Bottom flight (Westbound: X 10.25 -> 4.25, Z 28.25..31.75)
       if (z >= 28.25 && x >= 4.25) {
         const t = Math.max(0, Math.min(1, (10.25 - x) / 6.0));
-        return gfY + t * (7 / 18) * rise;
+        return baseY + t * (7 / 18) * rise;
       }
       // Lower landing (1.07m x 1.08m ≈ 3'-6" x 3'-6": X 0.75..4.25, Z 28.25..31.75)
       if (z >= 28.25 && x < 4.25) return ySW;
@@ -2347,12 +2459,12 @@
       return yNW + t * (7 / 18) * rise;
     }
 
-    function buildStaircaseAndUnderStair(group, gfY) {
+    function buildUStairFlights(group, baseY, isGroundFlight = true) {
       const rise = getFloorToFloor();
-      const ffY = getFFY();
+      const topFloorY = baseY + rise;
       const stepH = rise / 18;
-      const ySW = gfY + 7 * stepH;
-      const yNW = gfY + 11 * stepH;
+      const ySW = baseY + 7 * stepH;
+      const yNW = baseY + 11 * stepH;
       const waistT = 0.45;
       const treadT = 0.08;   // 1" polished granite tread slab
       const nosing = 0.06;   // Slight bullnose overhang
@@ -2363,19 +2475,19 @@
       for (let i = 0; i < 7; i++) {
         const xHigh = 10.25 - i * tread1;
         const xLow = xHigh - tread1;
-        const topY = gfY + (i + 1) * stepH;
-        const botY = Math.max(gfY, topY - stepH - waistT);
-        // Ivory painted riser & concrete body
+        const topY = baseY + (i + 1) * stepH;
+        const botY = isGroundFlight ? Math.max(baseY, topY - stepH - waistT) : (topY - stepH - waistT);
         addBox(group, xLow, xHigh, botY, topY - treadT, 28.25, 31.75, MAT.stairRiser, null, sh);
-        // Polished dark speckled granite tread with slight overhang
         addBox(group, xLow, xHigh + nosing, topY - treadT, topY, 28.25, 31.75, MAT.blackGranite, null, sh);
       }
 
       // SW Lower Landing (3'-6" x 3'-6")
       addBox(group, 0.75, 4.25, ySW - waistT, ySW - treadT, 28.25, 31.75, MAT.stairRiser, null, sh);
       addBox(group, 0.75, 4.25, ySW - treadT, ySW, 28.25, 31.75, MAT.blackGranite, null, sh);
-      // Enclosed dead space under SW landing
-      addBox(group, 0.75, 4.25, gfY, ySW - waistT, 28.25, 31.75, MAT.ivoryWall, collidersGF, sh);
+      if (isGroundFlight) {
+        // Enclosed dead space under GF SW landing
+        addBox(group, 0.75, 4.25, baseY, ySW - waistT, 28.25, 31.75, MAT.ivoryWall, collidersGF, sh);
+      }
 
       // Flight 2: 4 risers Northbound (Z 28.25 -> 24.25, X 0.75..4.25)
       const tread2 = 4.0 / 4;
@@ -2411,7 +2523,6 @@
         const dir = new THREE.Vector3().subVectors(p2, p1);
         const len = dir.length();
 
-        // Warm teak wooden top handrail + bottom rail
         const topBar = new THREE.Mesh(new THREE.BoxGeometry(0.16 * FT, 0.12 * FT, len), MAT.teakWood);
         topBar.position.copy(p1).add(p2).multiplyScalar(0.5);
         topBar.lookAt(p2);
@@ -2425,7 +2536,6 @@
         botBar.lookAt(bot2);
         group.add(botBar);
 
-        // Tempered glass infill panel
         const glassH = (railH - 0.46) * FT;
         const gMid = new THREE.Vector3((x1 + x2) * 0.5 * FT, ((y1 + y2) * 0.5 + 0.34 + (railH - 0.46) * 0.5) * FT, (z1 + z2) * 0.5 * FT);
         const glassShearGeo = new THREE.BoxGeometry(0.04 * FT, glassH, len);
@@ -2441,7 +2551,6 @@
         glassMesh.rotation.y = Math.atan2((x2 - x1) * FT, (z2 - z1) * FT);
         group.add(glassMesh);
 
-        // Walnut wood posts with brushed steel base collars
         const posts = Math.max(2, Math.round(len / (2.0 * FT)));
         for (let k = 0; k <= posts; k++) {
           const t = k / posts;
@@ -2458,48 +2567,98 @@
         }
       };
 
-      addSlopedWoodGlassRail(10.15, gfY + stepH * 0.5, 28.38, 4.38, ySW, 28.38);
+      addSlopedWoodGlassRail(10.15, baseY + stepH * 0.5, 28.38, 4.38, ySW, 28.38);
       addSlopedWoodGlassRail(4.38, ySW, 28.38, 4.38, yNW, 24.12);
-      addSlopedWoodGlassRail(4.38, yNW, 24.12, 10.15, ffY, 24.12);
+      addSlopedWoodGlassRail(4.38, yNW, 24.12, 10.15, topFloorY, 24.12);
 
-      // Under-Stair Toilet (X: 0.75..9.60, Z: 20.75..24.25 ≈ 2.81m x 1.15m)
+      return { ySW, yNW, stepH, waistT };
+    }
+
+    function buildStaircaseAndUnderStair(group, gfY) {
+      const ffY = getFFY();
+      const roofLandingY = getRoofLandingY();
+      const sh = { cast: true, receive: true };
+
+      // 1. Ground Floor -> First Floor U-Shaped Staircase
+      const { ySW, yNW, stepH, waistT } = buildUStairFlights(group, gfY, true);
+
+      // 2. First Floor -> Roof Floor U-Shaped Staircase (ends flush at roofLandingY)
+      buildUStairFlights(group, ffY, false);
+
+      // 3. Open Stairwell Cutout Wooden + Glass Safety Guardrails on Whole Floor Above (x: 0.75..10.25, z: 20.75..31.75)
+      const addFlatGuardRail = (x1, z1, x2, z2, y) => {
+        const rh = 3.25;
+        const mx1 = Math.min(x1, x2), mx2 = Math.max(x1, x2);
+        const mz1 = Math.min(z1, z2), mz2 = Math.max(z1, z2);
+        const isX = Math.abs(x2 - x1) >= Math.abs(z2 - z1);
+        const halfT = 0.08;
+        const bx1 = isX ? mx1 : mx1 - halfT, bx2 = isX ? mx2 : mx1 + halfT;
+        const bz1 = isX ? mz1 - halfT : mz1, bz2 = isX ? mz1 + halfT : mz2;
+        addBox(group, bx1, bx2, y, y + 0.35, bz1, bz2, MAT.ivoryFlat, collidersROOF, sh);
+        addBox(group, bx1, bx2, y + rh - 0.14, y + rh, bz1, bz2, MAT.teakWood, null, sh);
+        addBox(group, bx1, bx2, y + 0.35, y + rh - 0.14, bz1, bz2, MAT.windowGlass, null, { cast: false, receive: false });
+        const len = Math.max(mx2 - mx1, mz2 - mz1);
+        const cnt = Math.max(2, Math.round(len / 2.2));
+        for (let k = 0; k <= cnt; k++) {
+          const t = k / cnt;
+          const px = x1 + (x2 - x1) * t;
+          const pz = z1 + (z2 - z1) * t;
+          addBox(group, px - 0.07, px + 0.07, y + 0.35, y + rh - 0.14, pz - 0.07, pz + 0.07, MAT.walnutWood, null, sh);
+        }
+      };
+      // Guard ONLY walkable North (x: 4.80..10.25) and East (z: 24.25..28.00) edges strictly beneath tall main roof clearance (zero exterior roof protrusions!)
+      addFlatGuardRail(4.80, 20.68, 10.25, 20.68, roofLandingY);  // Walkable North edge (under roof >= 24.55)
+      addFlatGuardRail(10.30, 24.25, 10.30, 28.00, roofLandingY); // SE edge (z: 20.75..24.25 stays open for stair exit)
+
+      // Merged Under-Stair Store Room (combines old under-stair toilet + store into one continuous room, accessed from East Kitchen Lobby)
       const soffitNW = yNW - waistT - 0.05;
-      const soffitEast = ffY - waistT - 0.05;
-      const toiletShape = new THREE.Shape();
-      toiletShape.moveTo(0.75 * FT, gfY * FT);
-      toiletShape.lineTo(9.95 * FT, gfY * FT);
-      toiletShape.lineTo(9.95 * FT, soffitEast * FT);
-      toiletShape.lineTo(4.25 * FT, soffitNW * FT);
-      toiletShape.lineTo(0.75 * FT, soffitNW * FT);
-      toiletShape.closePath();
-
-      const toiletWall = new THREE.Mesh(
-        new THREE.ExtrudeGeometry(toiletShape, { depth: 0.35 * FT, bevelEnabled: false }),
-        MAT.ivoryWall
-      );
-      toiletWall.position.z = 24.25 * FT;
-      toiletWall.castShadow = true; toiletWall.receiveShadow = true;
-      group.add(toiletWall);
-      collidersGF.push({ minX: 0.75, maxX: 9.95, minZ: 24.25, maxZ: 24.60 });
-
       const eastSoffitAtDoor = yNW + ((9.60 - 4.25) / 6.0) * (ffY - yNW) - waistT - 0.12;
-      const underToiletWallH = Math.max(6.8, eastSoffitAtDoor - gfY);
-      const underDoorH = Math.min(6.75, underToiletWallH - 0.18);
+      const storeWallShape = new THREE.Shape();
+      storeWallShape.moveTo(4.25 * FT, gfY * FT);
+      storeWallShape.lineTo(9.95 * FT, gfY * FT);
+      storeWallShape.lineTo(9.95 * FT, eastSoffitAtDoor * FT);
+      storeWallShape.lineTo(4.25 * FT, soffitNW * FT);
+      storeWallShape.closePath();
+
+      const storeWall = new THREE.Mesh(
+        new THREE.ExtrudeGeometry(storeWallShape, { depth: 0.35 * FT, bevelEnabled: false }),
+        MAT.ivoryFlat
+      );
+      storeWall.position.z = 24.25 * FT;
+      storeWall.castShadow = true; storeWall.receiveShadow = true;
+      group.add(storeWall);
+      collidersGF.push({ minX: 4.25, maxX: 9.95, minZ: 24.25, maxZ: 24.60 });
+
+      const storeEastWallH = Math.max(6.8, eastSoffitAtDoor - gfY);
+      const storeEastDoorH = Math.min(6.75, storeEastWallH - 0.18);
       addWallWithOpenings(group, collidersGF, {
         axis: 'Z', start: 20.75, end: 24.25, wMin: 9.60, wMax: 9.95,
-        floorY: gfY, height: underToiletWallH, skirtingSides: [-1, 1],
-        openings: [{ start: 21.30, end: 23.70, sill: 0, top: underDoorH, type: 'door', swingSide: -1, hingeAtEnd: false }]
+        floorY: gfY, height: storeEastWallH, skirtingSides: [-1, 1],
+        openings: [{ start: 21.30, end: 23.70, sill: 0, top: storeEastDoorH, type: 'door', swingSide: -1, hingeAtEnd: false }]
       });
-      addSquareLamp(group, 7.6, 22.5, yNW + ((7.6 - 4.25) / 6.0) * (ffY - yNW) - waistT - 0.06);
+      // Close 6" corner gap between West Toilet South wall (ends x=9.458) and Store East wall (starts x=9.60)
+      addBox(group, 9.458, 9.95, gfY, gfY + ceilingHeight, 20.25, 20.75, MAT.ivoryFlat, collidersGF, sh);
+      // Store ceiling lamp mounted cleanly flush below Flight 3 Step 3 underside
+      addSquareLamp(group, 7.25, 22.5, yNW + 3 * stepH - waistT);
 
-      // Under-Stair Store Room (X: 0.75..4.25, Z: 24.60..28.25)
-      const storeMaxH = Math.max(4.0, ySW - waistT - gfY - 0.08);
-      const storeDoorH = Math.min(5.2, storeMaxH - 0.12);
-      addWallWithOpenings(group, collidersGF, {
-        axis: 'Z', start: 24.60, end: 28.25, wMin: 4.25, wMax: 4.60,
-        floorY: gfY, height: storeMaxH, skirtingSides: [1],
-        openings: [{ start: 25.00, end: 27.10, sill: 0, top: storeDoorH, type: 'door', swingSide: 1, hingeAtEnd: false }]
-      });
+      // Solid tapered spandrel wall beneath Flight 2 (X: 4.25..4.60, Z: 24.60..28.25) — seals Store Room cleanly up to Flight 2 slope with zero gaps or Z-fighting
+      const f2BotY = ySW - waistT - 0.05;
+      const f2TopY = yNW - waistT - 0.05;
+      const f2WallShape = new THREE.Shape();
+      f2WallShape.moveTo(24.60 * FT, gfY * FT);
+      f2WallShape.lineTo(28.25 * FT, gfY * FT);
+      f2WallShape.lineTo(28.25 * FT, f2BotY * FT);
+      f2WallShape.lineTo(24.60 * FT, f2TopY * FT);
+      f2WallShape.closePath();
+      const f2WallMesh = new THREE.Mesh(
+        new THREE.ExtrudeGeometry(f2WallShape, { depth: 0.35 * FT, bevelEnabled: false }),
+        MAT.ivoryFlat
+      );
+      f2WallMesh.rotation.y = -Math.PI / 2;
+      f2WallMesh.position.x = 4.60 * FT;
+      f2WallMesh.castShadow = true; f2WallMesh.receiveShadow = true;
+      group.add(f2WallMesh);
+      collidersGF.push({ minX: 4.25, maxX: 4.60, minZ: 24.60, maxZ: 28.25 });
 
       // Solid tapered spandrel wall beneath Flight 1
       const spandrelShape = new THREE.Shape();
@@ -2510,20 +2669,20 @@
       spandrelShape.closePath();
       const spandrelMesh = new THREE.Mesh(
         new THREE.ExtrudeGeometry(spandrelShape, { depth: 0.25 * FT, bevelEnabled: false }),
-        MAT.ivoryWall
+        MAT.ivoryFlat
       );
       spandrelMesh.position.z = 28.05 * FT;
       spandrelMesh.castShadow = true; spandrelMesh.receiveShadow = true;
       group.add(spandrelMesh);
       collidersGF.push({ minX: 4.25, maxX: 10.25, minZ: 28.00, maxZ: 28.35 });
 
-      // First Floor Open Stairwell Safety Balustrade (Wooden + Glass Railing on Low Curb)
+      // First Floor Open Stairwell Safety Balustrade (z: 24.20..28.25 — leaves z: 28.25..31.75 open to walk up to Roof Tower)
       const ffRailH = 3.35;
-      addBox(group, 10.05, 10.42, ffY, ffY + 0.5, 24.20, 31.75, MAT.ivoryWall, collidersFF, sh);
-      addBox(group, 10.02, 10.45, ffY + 0.5, ffY + 0.58, 24.18, 31.75, MAT.blackGranite, null, sh);
-      addBox(group, 10.10, 10.37, ffY + ffRailH - 0.14, ffY + ffRailH, 24.18, 31.75, MAT.teakWood, null, sh);
-      addBox(group, 10.18, 10.26, ffY + 0.58, ffY + ffRailH - 0.14, 24.25, 31.75, MAT.windowGlass, null, { cast: false, receive: false });
-      for (let z = 24.25; z <= 31.75; z += 1.875) {
+      addBox(group, 10.05, 10.42, ffY, ffY + 0.5, 24.20, 28.35, MAT.ivoryWall, collidersFF, sh);
+      addBox(group, 10.02, 10.45, ffY + 0.5, ffY + 0.58, 24.18, 28.38, MAT.blackGranite, null, sh);
+      addBox(group, 10.10, 10.37, ffY + ffRailH - 0.14, ffY + ffRailH, 24.18, 28.38, MAT.teakWood, null, sh);
+      addBox(group, 10.18, 10.26, ffY + 0.58, ffY + ffRailH - 0.14, 24.25, 28.30, MAT.windowGlass, null, { cast: false, receive: false });
+      for (let z = 24.25; z <= 28.30; z += 2.0) {
         addBox(group, 10.14, 10.32, ffY + 0.58, ffY + ffRailH - 0.14, z - 0.06, z + 0.06, MAT.walnutWood, null, sh);
       }
       addBox(group, 9.46, 10.37, ffY + ffRailH - 0.14, ffY + ffRailH, 20.66, 20.84, MAT.teakWood, null, sh);
@@ -2627,51 +2786,7 @@
       }
     }
 
-    // Integrated Bedside-to-Desk Unit: stepped walnut divider + spacious 4'-0" x 2'-0" desk + comfortable chair space
-    function addIntegratedBedsideAndDesk(group, colliders, x1, x2, wallZ, floorY, facingDir, bedSide) {
-      const sh = { cast: true, receive: true };
-      const depth = 2.0;    // Full 2 ft usable desk depth
-      const deskH = 2.55;   // Standard ergonomic 30.5" desk height (higher than 1'-9" bedside table)
-      const z1 = wallZ - depth;
-      const z2 = wallZ;
-      const isLeftBed = bedSide === 'W';
-
-      // Continuous walnut stepped side-panel bridging the 1'-9" bedside table up to the 2'-6" desk
-      const stepX1 = isLeftBed ? x1 : x2 - 0.14;
-      const stepX2 = isLeftBed ? x1 + 0.14 : x2;
-      addBox(group, stepX1, stepX2, floorY, floorY + deskH, z1, z2, MAT.walnutWood, colliders, sh);
-      // Outer opposite drawer pedestal (1.1 ft wide) leaving ~2'-10" wide open knee bay for chair
-      const pedX1 = isLeftBed ? x2 - 1.15 : x1;
-      const pedX2 = isLeftBed ? x2 : x1 + 1.15;
-      addBox(group, pedX1, pedX2, floorY + 0.12, floorY + deskH - 0.14, z1 + 0.06, z2 - 0.02, MAT.wardrobeDoor, colliders, sh);
-      addBox(group, pedX1, pedX2, floorY, floorY + 0.12, z1 + 0.08, z2 - 0.04, MAT.anodizedDark, null, sh);
-
-      // Spacious teak desktop + modesty back panel
-      addBox(group, x1, x2, floorY + deskH - 0.14, floorY + deskH, z1, z2, MAT.teakWood, colliders, sh);
-      addBox(group, x1 + 0.14, x2 - 0.14, floorY + 0.6, floorY + deskH - 0.14, z2 - 0.08, z2, MAT.walnutWood, null, sh);
-
-      // Knee bay center X (positioned cleanly clear of the 1'-8" deep bedside table so chair slides easily!)
-      const kneeMidX = isLeftBed ? (x1 + 0.14 + pedX1) * 0.5 : (pedX2 + x2 - 0.14) * 0.5;
-      // Wide monitor + desk mat + keyboard + desk lamp
-      addBox(group, kneeMidX - 0.95, kneeMidX + 0.95, floorY + deskH + 0.005, floorY + deskH + 0.025, z1 + 0.25, z2 - 0.45, MAT.fabricSlate, null);
-      addBox(group, kneeMidX - 0.85, kneeMidX + 0.85, floorY + deskH + 0.22, floorY + deskH + 1.18, z2 - 0.26, z2 - 0.18, MAT.darkAppliance, null, sh);
-      addBox(group, kneeMidX - 0.78, kneeMidX + 0.78, floorY + deskH + 0.28, floorY + deskH + 1.12, z2 - 0.28, z2 - 0.25, MAT.tvScreen, null);
-      addBox(group, kneeMidX - 0.14, kneeMidX + 0.14, floorY + deskH, floorY + deskH + 0.22, z2 - 0.28, z2 - 0.16, MAT.anodizedDark, null, sh);
-      addBox(group, kneeMidX - 0.52, kneeMidX + 0.52, floorY + deskH + 0.025, floorY + deskH + 0.06, z1 + 0.55, z1 + 0.95, MAT.anodizedDark, null);
-
-      // Ergonomic Swivel Study Chair in front of open knee bay (z = z1 - 1.25 to z1 - 0.05)
-      const chZ1 = z1 - 1.28;
-      const chZ2 = z1 - 0.12;
-      addBox(group, kneeMidX - 0.68, kneeMidX + 0.68, floorY + 1.42, floorY + 1.60, chZ1, chZ2, MAT.fabricSlate, null, sh);
-      addBox(group, kneeMidX - 0.62, kneeMidX + 0.62, floorY + 1.60, floorY + 2.95, chZ1, chZ1 + 0.16, MAT.fabricSlate, null, sh);
-      addBox(group, kneeMidX - 0.08, kneeMidX + 0.08, floorY + 0.18, floorY + 1.42, (chZ1 + chZ2) * 0.5 - 0.08, (chZ1 + chZ2) * 0.5 + 0.08, MAT.anodizedDark, null, sh);
-      addBox(group, kneeMidX - 0.65, kneeMidX + 0.65, floorY + 0.04, floorY + 0.18, (chZ1 + chZ2) * 0.5 - 0.12, (chZ1 + chZ2) * 0.5 + 0.12, MAT.anodizedDark, null, sh);
-      addBox(group, kneeMidX - 0.12, kneeMidX + 0.12, floorY + 0.04, floorY + 0.18, chZ1 + 0.05, chZ2 - 0.05, MAT.anodizedDark, null, sh);
-
-      // Accurate Desk Electrical Switchboard + Dual Sockets above desk
-      addSwitchboard(group, kneeMidX, wallZ, floorY, facingDir, false, { heightFt: 3.15, switches: 2, sockets: 2 });
-    }
-
+    // Kitchen, Living, Bedrooms & Bathrooms Builder (Desks removed, centered beds at z=7.75, merged Under-Stair Store)
     // Polished Luxury Bathrooms: Facing South from D2 -> Sink on Left (+X), Western WC in Middle, Shower + Glass Screen on Right (-X)
     function addBathroomFixtures(group, colliders, minX, maxX, minZ, maxZ, floorY, side) {
       const sh = { cast: true, receive: true };
@@ -2789,7 +2904,7 @@
       addBox(group, frX1 + 0.04, frX2 - 0.04, gfY + 4.08, gfY + 4.14, frZ1 - 0.03, frZ1, MAT.anodizedDark, null);
       addBox(group, frX2 - 0.28, frX2 - 0.18, gfY + 2.4, gfY + 3.9, frZ1 - 0.08, frZ1, MAT.brushedSteel, null);
       addBox(group, frX2 - 0.28, frX2 - 0.18, gfY + 4.3, gfY + 5.6, frZ1 - 0.08, frZ1, MAT.brushedSteel, null);
-      addSwitchboard(group, 14.55, 31.75, gfY, 'N', false, { heightFt: 4.5, switches: 1, sockets: 1 });
+      addSwitchboard(group, 17.55, 31.75, gfY, 'N', false, { heightFt: 4.35, switches: 1, sockets: 1 });
 
       // 3. SOUTH DRY / COOKING COUNTER (light brown quartz + Stove + Gas Cylinder + Chimney)
       const dryX1 = 17.45, dryX2 = 26.88, dryZ1 = 29.55, dryZ2 = 31.75;
@@ -2835,14 +2950,14 @@
       addBox(group, 2.6, 7.4, gfY + 2.7, gfY + 5.4, 32.58, 32.72, MAT.darkAppliance, null, sh);
       addBox(group, 2.72, 7.28, gfY + 2.81, gfY + 5.29, 32.71, 32.75, MAT.tvScreen, null);
       addBox(group, 3.6, 6.4, gfY + 1.65, gfY + 1.88, 32.85, 33.25, MAT.darkAppliance, null, sh);
-      addSwitchboard(group, 8.15, 32.5, gfY, 'S', false, { heightFt: 2.35, switches: 2, sockets: 2 });
+      addSwitchboard(group, 5.0, 32.58, gfY, 'S', false, { heightFt: 2.25, switches: 2, sockets: 2 });
 
-      // 2. L-Shaped Sofa in South-West corner (x: 1.2..8.8, z: 39.2..45.8) + Coffee Table
-      addBox(group, 1.2, 8.8, gfY + 0.22, gfY + 1.35, 42.9, 45.8, MAT.fabricBeige, colliders, sh);
-      addBox(group, 1.2, 8.8, gfY + 1.35, gfY + 2.68, 45.0, 45.8, MAT.fabricBeige, null, sh);
-      addBox(group, 1.2, 4.1, gfY + 0.22, gfY + 1.35, 39.2, 42.9, MAT.fabricBeige, colliders, sh);
-      addBox(group, 1.2, 1.95, gfY + 1.35, gfY + 2.68, 39.2, 45.8, MAT.fabricBeige, null, sh);
-      addBox(group, 8.2, 8.8, gfY + 1.35, gfY + 1.95, 42.9, 45.8, MAT.fabricBeige, null, sh);
+      // 2. L-Shaped Sofa in South-West corner (x: 1.2..8.8, z: 39.2..45.8) + Coffee Table (Deep Slate Navy)
+      addBox(group, 1.2, 8.8, gfY + 0.22, gfY + 1.35, 42.9, 45.8, MAT.fabricNavy, colliders, sh);
+      addBox(group, 1.2, 8.8, gfY + 1.35, gfY + 2.68, 45.0, 45.8, MAT.fabricNavy, null, sh);
+      addBox(group, 1.2, 4.1, gfY + 0.22, gfY + 1.35, 39.2, 42.9, MAT.fabricNavy, colliders, sh);
+      addBox(group, 1.2, 1.95, gfY + 1.35, gfY + 2.68, 39.2, 45.8, MAT.fabricNavy, null, sh);
+      addBox(group, 8.2, 8.8, gfY + 1.35, gfY + 1.95, 42.9, 45.8, MAT.fabricNavy, null, sh);
       for (const px of [2.6, 4.8, 7.0]) {
         addBox(group, px - 0.55, px + 0.55, gfY + 1.355, gfY + 2.15, 44.35, 44.95, MAT.accentThrow, null, sh);
       }
@@ -2892,14 +3007,14 @@
       // Area rug centered in Family Seating
       addBox(group, 17.5, 24.5, ffY + 0.004, ffY + 0.025, 22.8, 30.2, MAT.rugWarm, null, { cast: false, receive: true });
 
-      // Wall-to-wall East sectional wing (z: 20.75..31.75) + North sectional wing (x: 17.5..26.917)
-      addBox(group, 23.85, 26.90, ffY + 0.22, ffY + 1.38, 20.78, 31.72, MAT.fabricBeige, colliders, sh);
-      addBox(group, 26.05, 26.90, ffY + 1.38, ffY + 2.70, 20.78, 31.72, MAT.fabricBeige, null, sh);
-      addBox(group, 17.40, 26.90, ffY + 0.22, ffY + 1.38, 20.78, 23.85, MAT.fabricBeige, colliders, sh);
-      addBox(group, 17.40, 26.90, ffY + 1.38, ffY + 2.70, 20.78, 21.62, MAT.fabricBeige, null, sh);
+      // Wall-to-wall East sectional wing (z: 20.75..31.75) + North sectional wing (x: 17.5..26.917) — Deep Slate Navy
+      addBox(group, 23.85, 26.90, ffY + 0.22, ffY + 1.38, 20.78, 31.72, MAT.fabricNavy, colliders, sh);
+      addBox(group, 26.05, 26.90, ffY + 1.38, ffY + 2.70, 20.78, 31.72, MAT.fabricNavy, null, sh);
+      addBox(group, 17.40, 26.90, ffY + 0.22, ffY + 1.38, 20.78, 23.85, MAT.fabricNavy, colliders, sh);
+      addBox(group, 17.40, 26.90, ffY + 1.38, ffY + 2.70, 20.78, 21.62, MAT.fabricNavy, null, sh);
       // Armrests at open ends
-      addBox(group, 23.85, 26.90, ffY + 1.38, ffY + 1.98, 31.10, 31.72, MAT.fabricBeige, null, sh);
-      addBox(group, 17.40, 18.02, ffY + 1.38, ffY + 1.98, 20.78, 23.85, MAT.fabricBeige, null, sh);
+      addBox(group, 23.85, 26.90, ffY + 1.38, ffY + 1.98, 31.10, 31.72, MAT.fabricNavy, null, sh);
+      addBox(group, 17.40, 18.02, ffY + 1.38, ffY + 1.98, 20.78, 23.85, MAT.fabricNavy, null, sh);
       // Throw pillows
       for (const pz of [24.8, 27.6, 30.0]) {
         addBox(group, 25.35, 26.02, ffY + 1.385, ffY + 2.15, pz - 0.55, pz + 0.55, MAT.accentThrow, null, sh);
@@ -2916,26 +3031,147 @@
       addBeanBag(17.8, 26.5, MAT.beanBagTerracotta);
       addBeanBag(21.0, 29.8, MAT.beanBagMustard);
 
-      // Family seating wall outlet
-      addSwitchboard(group, 16.5, 20.75, ffY, 'S', false, { heightFt: 2.5, switches: 2, sockets: 2 });
+      // Family seating wall outlet mounted flush on the solid North wall (x: 18.458..26.917) above L-couch back
+      addSwitchboard(group, 19.2, 20.75, ffY, 'S', false, { heightFt: 3.25, switches: 2, sockets: 2 });
+    }
+
+    // First Floor NE Home Office: Big Height-Adjustable Desk (Dual Monitors), Ergonomic Chair, Bookshelf & Printer Credenza, Reading Lounge
+    function addHomeOfficeFurniture(group, colliders, ffY) {
+      const sh = { cast: true, receive: true };
+      const deskH = 2.65; // Slightly elevated ergonomic sit-stand ready desktop (31.8")
+
+      // 1. Woven Slate Office Area Rug (x: 18.6..25.7, z: 3.4..12.0)
+      addBox(group, 18.6, 25.7, ffY + 0.004, ffY + 0.025, 3.4, 12.0, MAT.rugSlate, null, { cast: false, receive: true });
+
+      // 2. Large Height-Adjustable Dual-Motorized Desk along East Wall (x: 24.15..26.88, z: 4.25..11.25 -> 2'-9" x 7'-0")
+      addBox(group, 24.15, 26.88, ffY + deskH, ffY + deskH + 0.14, 4.25, 11.25, MAT.teakWood, colliders, sh);
+      // Heavy motorized steel T-feet, outer & inner telescoping columns + height-control keypad
+      for (const lz of [4.95, 10.55]) {
+        addBox(group, 24.38, 26.62, ffY, ffY + 0.14, lz - 0.22, lz + 0.22, MAT.anodizedDark, null, sh);
+        addBox(group, 25.30, 25.72, ffY + 0.14, ffY + 1.55, lz - 0.14, lz + 0.14, MAT.anodizedDark, null, sh);
+        addBox(group, 25.35, 25.67, ffY + 1.55, ffY + deskH, lz - 0.11, lz + 0.11, MAT.brushedSteel, null, sh);
+        addBox(group, 24.80, 26.20, ffY + deskH - 0.12, ffY + deskH, lz - 0.12, lz + 0.12, MAT.anodizedDark, null, sh);
+      }
+      // Crossbeam steel frame + motorized up/down digital controller keypad on front-right edge
+      addBox(group, 25.44, 25.58, ffY + deskH - 0.16, ffY + deskH, 5.05, 10.45, MAT.anodizedDark, null, sh);
+      addBox(group, 24.06, 24.22, ffY + deskH - 0.08, ffY + deskH + 0.02, 9.85, 10.45, MAT.darkAppliance, null, sh);
+      addBox(group, 24.05, 24.07, ffY + deskH - 0.06, ffY + deskH - 0.01, 9.95, 10.18, MAT.tvScreen, null);
+
+      // Dual 27" Monitor Setup on Articulated VESA Desk Arm (centered z=7.75 facing West toward user)
+      addBox(group, 26.48, 26.74, ffY + deskH + 0.14, ffY + deskH + 0.20, 7.55, 7.95, MAT.anodizedDark, null, sh); // Clamp base
+      addBox(group, 26.55, 26.69, ffY + deskH + 0.20, ffY + deskH + 1.52, 7.68, 7.82, MAT.anodizedDark, null, sh); // Center mast
+      for (const [mz, angleY] of [[6.60, 0.16], [8.90, -0.16]]) {
+        // Arm segment
+        addBox(group, 26.15, 26.62, ffY + deskH + 1.18, ffY + deskH + 1.28, mz > 7.75 ? 7.75 : mz, mz > 7.75 ? mz : 7.75, MAT.brushedSteel, null, sh);
+        // Rotated 27" monitor panel + glow screen facing user (-X)
+        const monG = new THREE.Group();
+        monG.position.set(26.10 * FT, (ffY + deskH + 1.32) * FT, mz * FT);
+        monG.rotation.y = angleY;
+        const body = new THREE.Mesh(new THREE.BoxGeometry(0.11 * FT, 1.24 * FT, 2.08 * FT), MAT.darkAppliance);
+        body.castShadow = true;
+        monG.add(body);
+        const scr = new THREE.Mesh(new THREE.BoxGeometry(0.02 * FT, 1.14 * FT, 1.98 * FT), MAT.monitorDisplay);
+        scr.position.x = -0.055 * FT;
+        monG.add(scr);
+        group.add(monG);
+      }
+
+      // Desk Peripherals: Wide Felt Desk Mat, Mechanical Keyboard, Mouse, Docked Laptop, PC Tower, Architect Desk Lamp
+      addBox(group, 24.45, 25.75, ffY + deskH + 0.142, ffY + deskH + 0.16, 6.20, 9.30, MAT.anodizedDark, null);
+      addBox(group, 24.75, 25.18, ffY + deskH + 0.16, ffY + deskH + 0.23, 7.05, 8.35, MAT.officeMesh, null, sh); // Keyboard
+      addBox(group, 24.85, 25.14, ffY + deskH + 0.16, ffY + deskH + 0.23, 8.60, 8.85, MAT.officeMesh, null, sh); // Mouse
+      // PC Workstation Tower on North wing of desk
+      addBox(group, 24.80, 26.25, ffY + deskH + 0.14, ffY + deskH + 1.48, 4.45, 5.15, MAT.darkAppliance, null, sh);
+      addBox(group, 24.79, 24.81, ffY + deskH + 0.28, ffY + deskH + 1.35, 4.55, 5.05, MAT.windowGlass, null);
+      // Open Laptop on stand on South wing of desk
+      addBox(group, 24.90, 25.70, ffY + deskH + 0.14, ffY + deskH + 0.24, 9.75, 10.75, MAT.brushedSteel, null, sh);
+      addBox(group, 25.62, 25.70, ffY + deskH + 0.24, ffY + deskH + 0.88, 9.76, 10.74, MAT.monitorDisplay, null, sh);
+      // Architect Task Lamp on North-West corner of desk
+      addBox(group, 24.55, 24.95, ffY + deskH + 0.14, ffY + deskH + 0.20, 5.28, 5.68, MAT.anodizedDark, null, sh);
+      addBox(group, 24.70, 24.80, ffY + deskH + 0.20, ffY + deskH + 1.45, 5.43, 5.53, MAT.brushedSteel, null, sh);
+      addBox(group, 24.65, 25.25, ffY + deskH + 1.38, ffY + deskH + 1.50, 5.36, 5.60, MAT.darkAppliance, null, sh);
+
+      // 3. Ergonomic Mesh Executive Chair facing East toward desk (center x=23.0, z=7.75)
+      addBox(group, 22.15, 23.85, ffY + 1.42, ffY + 1.62, 6.95, 8.55, MAT.officeMesh, colliders, sh); // Cushion
+      addBox(group, 22.15, 22.35, ffY + 1.62, ffY + 3.65, 7.05, 8.45, MAT.officeMesh, null, sh);      // High backrest + headrest
+      addBox(group, 22.40, 23.45, ffY + 2.02, ffY + 2.15, 6.82, 6.98, MAT.anodizedDark, null, sh);  // Left armrest
+      addBox(group, 22.40, 23.45, ffY + 2.02, ffY + 2.15, 8.52, 8.68, MAT.anodizedDark, null, sh);  // Right armrest
+      addBox(group, 22.90, 23.10, ffY + 0.18, ffY + 1.42, 7.65, 7.85, MAT.brushedSteel, null, sh);  // Pneumatic stem
+      addBox(group, 22.25, 23.75, ffY + 0.08, ffY + 0.20, 7.63, 7.87, MAT.brushedSteel, null, sh);  // 5-star base X
+      addBox(group, 22.88, 23.12, ffY + 0.08, ffY + 0.20, 7.00, 8.50, MAT.brushedSteel, null, sh);  // 5-star base Z
+      // Dedicated desk power sockets & switchboard on East wall beside desk
+      addSwitchboard(group, 26.91, 11.75, ffY, 'W', false, { heightFt: 2.35, switches: 3, sockets: 3 });
+
+      // 4. West-Wall Built-in Bookshelf + Printer/Scanner Credenza (x: 14.083..15.65, z: 2.0..10.5)
+      addBox(group, 14.083, 15.65, ffY, ffY + 2.45, 2.0, 10.5, MAT.walnutWood, colliders, sh);
+      addBox(group, 15.64, 15.70, ffY + 0.15, ffY + 2.35, 2.10, 4.80, MAT.wardrobeDoor, null);
+      addBox(group, 15.64, 15.70, ffY + 0.15, ffY + 2.35, 4.90, 7.60, MAT.wardrobeDoor, null);
+      addBox(group, 15.64, 15.70, ffY + 0.15, ffY + 2.35, 7.70, 10.40, MAT.wardrobeDoor, null);
+      // Upper open bookcase shelving along z: 2.0..6.8 (y: 2.45..7.55)
+      addBox(group, 14.083, 15.35, ffY + 2.45, ffY + 7.55, 2.0, 2.14, MAT.walnutWood, null, sh);
+      addBox(group, 14.083, 15.35, ffY + 2.45, ffY + 7.55, 6.66, 6.80, MAT.walnutWood, null, sh);
+      const bookMats = [MAT.bookNavy, MAT.bookTerracotta, MAT.bookSage, MAT.bookOchre];
+      [3.70, 5.00, 6.30, 7.45].forEach((sy, idx) => {
+        addBox(group, 14.083, 15.35, ffY + sy, ffY + sy + 0.12, 2.14, 6.66, MAT.walnutWood, null, sh);
+        if (idx < 3) {
+          for (let b = 0; b < 5; b++) {
+            const bz = 2.45 + b * 0.78 + (idx % 2) * 0.14;
+            addBox(group, 14.25, 15.05, ffY + sy + 0.12, ffY + sy + 0.92 + (b % 2) * 0.16, bz, bz + 0.52, bookMats[(b + idx) % bookMats.length], null, sh);
+          }
+        }
+      });
+      // All-in-One Office Printer / Scanner on South credenza counter + power socket
+      addBox(group, 14.30, 15.45, ffY + 2.45, ffY + 3.22, 7.45, 9.25, MAT.darkAppliance, null, sh);
+      addBox(group, 14.40, 15.48, ffY + 3.22, ffY + 3.30, 7.50, 9.20, MAT.brushedSteel, null, sh);
+      addBox(group, 14.45, 15.35, ffY + 2.58, ffY + 2.66, 7.80, 8.90, MAT.linenWhite, null); // Paper tray
+      addSwitchboard(group, 14.08, 9.95, ffY, 'E', false, { heightFt: 3.1, switches: 2, sockets: 2 });
+
+      // 5. Reading / Lounge Armchair, Round Side Table, Potted Plant & Whiteboard on South Wall
+      addBox(group, 17.5, 19.8, ffY + 0.25, ffY + 1.35, 1.5, 3.6, MAT.fabricSlate, colliders, sh);
+      addBox(group, 17.5, 19.8, ffY + 1.35, ffY + 2.55, 1.5, 2.05, MAT.fabricSlate, null, sh);
+      addBox(group, 20.3, 21.8, ffY + 1.55, ffY + 1.70, 1.6, 3.0, MAT.teakWood, colliders, sh);
+      addBox(group, 20.95, 21.15, ffY, ffY + 1.55, 2.20, 2.40, MAT.anodizedDark, null, sh);
+      // Potted Indoor Office Plant (NE corner x=25.5, z=1.9)
+      const pot = new THREE.Mesh(new THREE.CylinderGeometry(0.65 * FT, 0.48 * FT, 1.35 * FT, 16), MAT.porcelain);
+      pot.position.set(25.5 * FT, (ffY + 0.68) * FT, 1.9 * FT);
+      pot.castShadow = true;
+      group.add(pot);
+      for (let f = 0; f < 4; f++) {
+        const frond = new THREE.Mesh(new THREE.SphereGeometry((0.68 - f * 0.08) * FT, 12, 10), MAT.plantLeaf);
+        frond.scale.set(1.0, 1.35, 1.0);
+        frond.position.set((25.5 + (f % 2 === 0 ? 0.16 : -0.16)) * FT, (ffY + 1.95 + f * 0.48) * FT, (1.9 + (f < 2 ? 0.12 : -0.12)) * FT);
+        frond.castShadow = true;
+        group.add(frond);
+      }
+      colliders.push({ minX: 24.8, maxX: 26.2, minZ: 1.2, maxZ: 2.6 });
+
+      // Glass Magnetic Whiteboard mounted on South wall (x: 17.8..22.6, below AC clearance)
+      addBox(group, 17.75, 22.65, ffY + 3.15, ffY + 6.45, 14.66, 14.74, MAT.brushedSteel, null, sh);
+      addBox(group, 17.85, 22.55, ffY + 3.25, ffY + 6.35, 14.63, 14.67, MAT.linenWhite, null);
+
+      // Main Entry Light & Fan Switchboard inside Home Office near door
+      addSwitchboard(group, 14.08, 12.6, ffY, 'E', false, { heightFt: 4.1, switches: 4, sockets: 1 });
     }
 
     function buildAllInteriorFurnitureAndSwitches(group, gfY, ffY, H) {
       const sh = { cast: true, receive: true };
 
-      // GROUND FLOOR & FIRST FLOOR BEDROOMS (6' x 6.5' Beds, 2' Bedside Tables, Contrasted Wardrobes, Integrated Desks)
+      // GROUND FLOOR & FIRST FLOOR BEDROOMS (FF NE Room converted into Home Office)
       for (const [flY, cols] of [[gfY, collidersGF], [ffY, collidersFF]]) {
-        // NW Bedroom (Bed z: 3.50..9.50 -> centerZ = 6.50; North table z: 1.50..3.50; South table z: 9.50..11.50; Integrated Desk x: 0.75..4.75)
-        addBedAssembly(group, cols, 0.75, 6.50, flY, 'E');
+        // NW Bedroom (Bed z: 4.75..10.75 -> centerZ = 7.75; North table z: 2.75..4.75; South table z: 10.75..12.75)
+        addBedAssembly(group, cols, 0.75, 7.75, flY, 'E');
         addWardrobe(group, cols, 13.583, 2.0, 10.0, flY, 'W');
-        addIntegratedBedsideAndDesk(group, cols, 0.75, 4.75, 14.75, flY, 'N', 'W');
         addSwitchboard(group, 13.58, 12.6, flY, 'W', false, { heightFt: 4.1, switches: 4, sockets: 1 });
 
-        // NE Bedroom (Mirrored across x=13.833; Integrated Desk x: 22.92..26.917)
-        addBedAssembly(group, cols, 26.917, 6.50, flY, 'W');
-        addWardrobe(group, cols, 14.083, 2.0, 10.0, flY, 'E');
-        addIntegratedBedsideAndDesk(group, cols, 22.92, 26.917, 14.75, flY, 'N', 'E');
-        addSwitchboard(group, 14.08, 12.6, flY, 'E', false, { heightFt: 4.1, switches: 4, sockets: 1 });
+        if (flY === gfY) {
+          // GF NE Bedroom (Mirrored across x=13.833)
+          addBedAssembly(group, cols, 26.917, 7.75, flY, 'W');
+          addWardrobe(group, cols, 14.083, 2.0, 10.0, flY, 'E');
+          addSwitchboard(group, 14.08, 12.6, flY, 'E', false, { heightFt: 4.1, switches: 4, sockets: 1 });
+        } else {
+          // FF NE Room -> Home Office
+          addHomeOfficeFurniture(group, cols, flY);
+        }
 
         // Full Bathrooms (West & East Toilets: Sink on Left, WC in Middle, Shower+Glass on Right) + Outer Switchboards
         addBathroomFixtures(group, cols, 0.75, 9.0, 15.25, 20.25, flY, 'W');
@@ -2944,12 +3180,10 @@
         addSwitchboard(group, 23.7, 14.75, flY, 'N', false, { heightFt: 4.2, switches: 3, sockets: 0 });
       }
 
-      // GF Under-Stair Toilet (Facing West from D2: Left/South=Sink+Mirror, Middle=WC, Right/North=Shower)
-      addBox(group, 4.25, 5.85, gfY + 2.25, gfY + 2.65, 23.05, 24.22, MAT.porcelain, collidersGF, sh);
-      addBox(group, 4.35, 5.75, gfY + 3.1, gfY + 4.9, 24.18, 24.23, MAT.mirrorSurface, null);
-      addBox(group, 3.1, 4.1, gfY, gfY + 1.25, 21.3, 22.8, MAT.porcelain, collidersGF, sh);
-      addBox(group, 3.1, 4.1, gfY + 1.25, gfY + 2.35, 20.82, 21.42, MAT.porcelain, null, sh);
-      addBox(group, 1.5, 1.9, gfY + 3.1, gfY + 5.2, 20.78, 20.88, MAT.brushedSteel, null);
+      // GF West Toilet Common Lobby Door Outer Switchboard (Central Lobby side, East wall x=9.458)
+      addSwitchboard(group, 9.458, 18.75, gfY, 'E', false, { heightFt: 4.2, switches: 3, sockets: 0 });
+
+      // Merged Under-Stair Store Room Outer Switchboard (East Kitchen Lobby side, x=9.95)
       addSwitchboard(group, 9.95, 24.0, gfY, 'E', false, { heightFt: 4.1, switches: 2, sockets: 0 });
 
       // GF Kitchen Counters, Quartz Top, Sink & All Appliances + Living Room + FF Family Seating
@@ -2990,14 +3224,15 @@
       addFloorSlab(houseGroup, 0.75, 13.583, 0.75, 14.75, gfY, 0.05, 'vitrified');     // GF NW Bedroom
       addFloorSlab(houseGroup, 14.083, 26.917, 0.75, 14.75, gfY, 0.05, 'vitrified');   // GF NE Bedroom
       addFloorSlab(houseGroup, 9.458, 18.458, 14.75, 20.75, gfY, 0.05, 'vitrified');   // GF Central Lobby
-      addFloorSlab(houseGroup, 4.25, 26.917, 20.75, 32.5, gfY, 0.05, 'vitrified');     // GF Kitchen & Passage
+      addFloorSlab(houseGroup, 9.60, 26.917, 20.75, 24.25, gfY, 0.05, 'vitrified');    // GF Lobby beside Store Room
+      addFloorSlab(houseGroup, 4.25, 26.917, 24.25, 32.5, gfY, 0.05, 'vitrified');     // GF Kitchen & Passage
       addFloorSlab(houseGroup, 0.75, 20.0, 32.5, 46.5, gfY, 0.05, 'vitrified');        // GF Living Room
 
-      // Matte Taupe-Stone Anti-Skid Tiles (GF Toilets & Store)
-      addFloorSlab(houseGroup, 0.75, 9.0, 14.75, 20.25, gfY, 0.05, 'toilet');          // GF West Toilet
+      // Matte Taupe-Stone Anti-Skid Tiles (GF Toilets & Merged Under-Stair Store)
+      addFloorSlab(houseGroup, 0.75, 9.0, 14.75, 20.25, gfY, 0.05, 'toilet');          // GF West Toilet (Common + Bedroom)
       addFloorSlab(houseGroup, 18.917, 26.917, 14.75, 20.25, gfY, 0.05, 'toilet');     // GF East Toilet
-      addFloorSlab(houseGroup, 0.75, 9.6, 20.75, 24.25, gfY, 0.05, 'toilet');          // GF Under-Stair Toilet
-      addFloorSlab(houseGroup, 0.75, 4.25, 24.6, 28.25, gfY, 0.05, 'toilet');          // GF Store
+      addFloorSlab(houseGroup, 0.75, 9.6, 20.75, 24.25, gfY, 0.05, 'toilet');          // GF Merged Store (North wing)
+      addFloorSlab(houseGroup, 0.75, 4.25, 24.25, 28.25, gfY, 0.05, 'toilet');         // GF Merged Store (South wing)
 
       // Outdoor Matte Sandstone-Grey Anti-Skid Tiles (L-Shaped Verandah, split cleanly around SE recessed steps)
       addFloorSlab(houseGroup, 0.0, 20.80, 46.5, 53.0, gfY, 0.05, 'outdoor');          // Front Verandah
@@ -3083,27 +3318,41 @@
         ]
       });
 
-      // 2. West Exterior Wall (NW Bedroom window split around 6 ft bed, above 2 ft bedside tables)
+      // 2. West Exterior Wall (split around centered Stairwell Window Bay z=24.00..28.50)
       addWallWithOpenings(houseGroup, collidersGF, {
-        axis: 'Z', start: 0.75, end: 47.25, wMin: 0, wMax: 0.75, floorY: gfY, height: H,
+        axis: 'Z', start: 0.75, end: 24.00, wMin: 0, wMax: 0.75, floorY: gfY, height: H,
         skirtingSides: [1], material: MAT.exteriorWall,
         openings: [
-          { start: 1.35, end: 3.75, sill: 3.0, top: 7.5, type: 'window', extSide: -1 },
-          { start: 9.60, end: 12.00, sill: 3.0, top: 7.5, type: 'window', extSide: -1 },
+          { start: 2.75, end: 4.75, sill: 3.0, top: 7.5, type: 'window', extSide: -1 },
+          { start: 10.75, end: 12.75, sill: 3.0, top: 7.5, type: 'window', extSide: -1 },
           { start: 16.75, end: 18.75, sill: 5.5, top: 7.5, type: 'ventilator', extSide: -1 },
-          { start: 21.50, end: 23.50, sill: 3.6, top: 5.2, type: 'ventilator', extSide: -1 },
-          { start: 28.50, end: 31.50, sill: 3.2, top: 7.7, type: 'window', extSide: -1 },
+          { start: 21.50, end: 23.50, sill: 3.6, top: 5.2, type: 'ventilator', extSide: -1 }
+        ]
+      });
+      addWallWithOpenings(houseGroup, collidersGF, {
+        axis: 'Z', start: 28.50, end: 47.25, wMin: 0, wMax: 0.75, floorY: gfY, height: H,
+        skirtingSides: [1], material: MAT.exteriorWall,
+        openings: [
           { start: 37.00, end: 42.00, sill: 3.0, top: 7.5, type: 'window', extSide: -1 }
         ]
       });
+      // Single centered Stairwell Window (4'-6" x 6'-0", centered at z=26.25 above mid-flight for easy cleaning)
+      const stairMidY = gfY + (9 / 18) * getFloorToFloor();
+      addWallWithOpenings(houseGroup, collidersGF, {
+        axis: 'Z', start: 24.00, end: 28.50, wMin: 0, wMax: 0.75, floorY: gfY, height: roofY - gfY,
+        skirtingSides: [1], material: MAT.exteriorWall,
+        openings: [
+          { start: 24.00, end: 28.50, sill: stairMidY + 2.4, top: stairMidY + 8.4, type: 'window', extSide: -1 }
+        ]
+      });
 
-      // 3. East Exterior Wall (NE Bed split windows + Wide French Sliding Glass Door in Kitchen)
+      // 3. East Exterior Wall (NE Bed 2' split windows centered behind 2' bedside tables + Wide French Sliding Glass Door in Kitchen)
       addWallWithOpenings(houseGroup, collidersGF, {
         axis: 'Z', start: 0.75, end: 32.5, wMin: 26.917, wMax: PLAN_W, floorY: gfY, height: H,
         skirtingSides: [-1], material: MAT.exteriorWall,
         openings: [
-          { start: 1.35, end: 3.75, sill: 3.0, top: 7.5, type: 'window', extSide: 1 },
-          { start: 9.60, end: 12.00, sill: 3.0, top: 7.5, type: 'window', extSide: 1 },
+          { start: 2.75, end: 4.75, sill: 3.0, top: 7.5, type: 'window', extSide: 1 },
+          { start: 10.75, end: 12.75, sill: 3.0, top: 7.5, type: 'window', extSide: 1 },
           { start: 16.75, end: 18.75, sill: 5.5, top: 7.5, type: 'ventilator', extSide: 1 },
           { start: 24.40, end: 29.40, sill: 0, top: 7.2, type: 'frenchSliding' }
         ]
@@ -3115,25 +3364,30 @@
         skirtingSides: [-1, 1]
       });
 
-      // 5. Bedrooms South Partition (D2 shifted 6" inward so 4 ft integrated desk fits comfortably)
+      // 5. Bedrooms South Partition
       addWallWithOpenings(houseGroup, collidersGF, {
         axis: 'X', start: 0.75, end: 26.917, wMin: 14.75, wMax: 15.25, floorY: gfY, height: H,
         skirtingSides: [-1, 1],
         openings: [
-          { start: 5.00, end: 7.50, sill: 0, top: 7.0, type: 'door', swingSide: 1, hingeAtEnd: false },
+          { start: 4.50, end: 7.00, sill: 0, top: 7.0, type: 'door', swingSide: 1, hingeAtEnd: false },
           { start: 9.80, end: 13.05, sill: 0, top: 7.0, type: 'door', swingSide: -1, hingeAtEnd: true },
           { start: 14.60, end: 17.85, sill: 0, top: 7.0, type: 'door', swingSide: -1, hingeAtEnd: false },
-          { start: 20.00, end: 22.50, sill: 0, top: 7.0, type: 'door', swingSide: 1, hingeAtEnd: true }
+          { start: 20.50, end: 23.00, sill: 0, top: 7.0, type: 'door', swingSide: 1, hingeAtEnd: true }
         ]
       });
 
-      // 6. West & East Toilet Enclosures + Ceramic Dado Tiles
-      addWallWithOpenings(houseGroup, collidersGF, { axis: 'Z', start: 15.25, end: 20.25, wMin: 9.0, wMax: 9.458, floorY: gfY, height: H, skirtingSides: [-1, 1] });
+      // 6. West & East Toilet Enclosures + Ceramic Dado Tiles (GF West Toilet also gets Common Lobby door at z=15.55..18.05)
+      addWallWithOpenings(houseGroup, collidersGF, {
+        axis: 'Z', start: 15.25, end: 20.25, wMin: 9.0, wMax: 9.458, floorY: gfY, height: H, skirtingSides: [-1, 1],
+        openings: [
+          { start: 15.55, end: 18.05, sill: 0, top: 7.0, type: 'door', swingSide: -1, hingeAtEnd: false }
+        ]
+      });
       addWallWithOpenings(houseGroup, collidersGF, { axis: 'X', start: 0.75, end: 9.458, wMin: 20.25, wMax: 20.75, floorY: gfY, height: H, skirtingSides: [-1, 1] });
       addWallWithOpenings(houseGroup, collidersGF, { axis: 'Z', start: 15.25, end: 20.25, wMin: 18.458, wMax: 18.917, floorY: gfY, height: H, skirtingSides: [-1, 1] });
       addWallWithOpenings(houseGroup, collidersGF, { axis: 'X', start: 18.458, end: 26.917, wMin: 20.25, wMax: 20.75, floorY: gfY, height: H, skirtingSides: [-1, 1] });
 
-      addToiletDado(houseGroup, 0.75, 9.0, 15.25, 20.25, gfY, H);
+      addToiletDado(houseGroup, 0.75, 9.0, 15.25, 20.25, gfY, H, [15.55, 18.05]);
       addToiletDado(houseGroup, 18.917, 26.917, 15.25, 20.25, gfY, H);
 
       // 7. Kitchen / Living Divider + Kitchen South Wall (W1 sheltered by Verandah roof -> extSide: 0)
@@ -3207,8 +3461,8 @@
         addSquareLamp(houseGroup, lx, 1.5, gfNW.dropY);
         addSquareLamp(houseGroup, lx, 14.0, gfNW.dropY);
       });
-      // Ceiling fan centered over the 6' x 6.5' bed (x: 4.0, z: 6.50) & AC on bathroom wall (z: 14.75)
-      addCeilingFan(houseGroup, 4.0, 6.50, gfNW.trayY);
+      // Ceiling fan centered over the centered 6' x 6.5' bed (x: 4.0, z: 7.75) & AC on bathroom wall (z: 14.75)
+      addCeilingFan(houseGroup, 4.0, 7.75, gfNW.trayY);
       addSplitAC(houseGroup, 6.25, 14.75, gfY, H, 'N');
       addRoomLight(houseGroup, 7.2, 7.75, gfNW.trayY - 0.8, 1.25, 24);
 
@@ -3217,8 +3471,8 @@
         addSquareLamp(houseGroup, lx, 1.5, gfNE.dropY);
         addSquareLamp(houseGroup, lx, 14.0, gfNE.dropY);
       });
-      // Ceiling fan centered over the 6' x 6.5' bed (x: 23.67, z: 6.50) & AC on bathroom wall (z: 14.75)
-      addCeilingFan(houseGroup, 23.67, 6.50, gfNE.trayY);
+      // Ceiling fan centered over the centered 6' x 6.5' bed (x: 23.67, z: 7.75) & AC on bathroom wall (z: 14.75)
+      addCeilingFan(houseGroup, 23.67, 7.75, gfNE.trayY);
       addSplitAC(houseGroup, 21.4, 14.75, gfY, H, 'N');
       addRoomLight(houseGroup, 20.5, 7.75, gfNE.trayY - 0.8, 1.25, 24);
 
@@ -3264,7 +3518,8 @@
       // D. INTERMEDIATE RCC SLAB (GF Ceiling / FF Floor — with exact Stairwell Cutout)
       // -----------------------------------------------------------------------
       addBox(houseGroup, 0, PLAN_W, gfY + H, ffY - 0.05, 0, 20.75, MAT.concreteSlab, null, sh);
-      addBox(houseGroup, 0, 0.75, gfY + H, ffY - 0.05, 20.75, 31.75, MAT.concreteSlab, null, sh);
+      addBox(houseGroup, 0, 0.75, gfY + H, ffY - 0.05, 20.75, 24.00, MAT.concreteSlab, null, sh);
+      addBox(houseGroup, 0, 0.75, gfY + H, ffY - 0.05, 28.50, 31.75, MAT.concreteSlab, null, sh);
       addBox(houseGroup, 10.25, PLAN_W, gfY + H, ffY - 0.05, 20.75, 31.75, MAT.concreteSlab, null, sh);
       addBox(houseGroup, 0, PLAN_W, gfY + H, ffY - 0.05, 31.75, 46.5, MAT.concreteSlab, null, sh);
 
@@ -3298,23 +3553,24 @@
       });
 
       addWallWithOpenings(houseGroup, collidersFF, {
-        axis: 'Z', start: 0.75, end: 32.5, wMin: 0, wMax: 0.75, floorY: ffY, height: H,
+        axis: 'Z', start: 0.75, end: 24.00, wMin: 0, wMax: 0.75, floorY: ffY, height: H,
         skirtingSides: [1], material: MAT.exteriorWall,
         openings: [
-          { start: 1.35, end: 3.75, sill: 3.0, top: 7.5, type: 'window', extSide: -1 },
-          { start: 9.60, end: 12.00, sill: 3.0, top: 7.5, type: 'window', extSide: -1 },
-          { start: 16.75, end: 18.75, sill: 5.5, top: 7.5, type: 'ventilator', extSide: -1 },
-          { start: 22.00, end: 25.00, sill: 3.0, top: 7.5, type: 'window', extSide: -1 },
-          { start: 27.50, end: 30.50, sill: 3.0, top: 7.5, type: 'window', extSide: -1 }
+          { start: 2.75, end: 4.75, sill: 3.0, top: 7.5, type: 'window', extSide: -1 },
+          { start: 10.75, end: 12.75, sill: 3.0, top: 7.5, type: 'window', extSide: -1 },
+          { start: 16.75, end: 18.75, sill: 5.5, top: 7.5, type: 'ventilator', extSide: -1 }
         ]
+      });
+      addWallWithOpenings(houseGroup, collidersFF, {
+        axis: 'Z', start: 28.50, end: 32.5, wMin: 0, wMax: 0.75, floorY: ffY, height: H,
+        skirtingSides: [1], material: MAT.exteriorWall
       });
 
       addWallWithOpenings(houseGroup, collidersFF, {
         axis: 'Z', start: 0.75, end: 32.5, wMin: 26.917, wMax: PLAN_W, floorY: ffY, height: H,
         skirtingSides: [-1], material: MAT.exteriorWall,
         openings: [
-          { start: 1.35, end: 3.75, sill: 3.0, top: 7.5, type: 'window', extSide: 1 },
-          { start: 9.60, end: 12.00, sill: 3.0, top: 7.5, type: 'window', extSide: 1 },
+          { start: 5.25, end: 10.25, sill: 3.0, top: 7.5, type: 'window', extSide: 1 },
           { start: 16.75, end: 18.75, sill: 5.5, top: 7.5, type: 'ventilator', extSide: 1 },
           { start: 23.75, end: 28.75, sill: 3.0, top: 7.5, type: 'window', extSide: 1 }
         ]
@@ -3325,10 +3581,10 @@
         axis: 'X', start: 0.75, end: 26.917, wMin: 14.75, wMax: 15.25, floorY: ffY, height: H,
         skirtingSides: [-1, 1],
         openings: [
-          { start: 5.00, end: 7.50, sill: 0, top: 7.0, type: 'door', swingSide: 1, hingeAtEnd: false },
+          { start: 4.50, end: 7.00, sill: 0, top: 7.0, type: 'door', swingSide: 1, hingeAtEnd: false },
           { start: 9.80, end: 13.05, sill: 0, top: 7.0, type: 'door', swingSide: -1, hingeAtEnd: true },
           { start: 14.60, end: 17.85, sill: 0, top: 7.0, type: 'door', swingSide: -1, hingeAtEnd: false },
-          { start: 20.00, end: 22.50, sill: 0, top: 7.0, type: 'door', swingSide: 1, hingeAtEnd: true }
+          { start: 20.50, end: 23.00, sill: 0, top: 7.0, type: 'door', swingSide: 1, hingeAtEnd: true }
         ]
       });
 
@@ -3456,11 +3712,8 @@
       addSquareLamp(houseGroup, 12.375, 23.5, ffY + H - 0.48);
       addSquareLamp(houseGroup, 12.375, 29.0, ffY + H - 0.48);
 
-      // Double-Height Stairwell Ceiling + Lamps + Warm Light
-      addBox(houseGroup, 0.75, 10.25, ffY + H - 0.16, ffY + H, 20.75, 31.75, MAT.ceilingTray, null, { cast: false, receive: true });
-      addSquareLamp(houseGroup, 3.0, 26.25, ffY + H - 0.16);
-      addSquareLamp(houseGroup, 7.5, 26.25, ffY + H - 0.16);
-      addRoomLight(houseGroup, 5.5, 26.25, ffY + H - 1.2, 1.0, 28);
+      // Open Stairwell above FF leads into Enclosed Roof Stair Tower (warm wash lighting mid-shaft)
+      addRoomLight(houseGroup, 5.5, 26.25, ffY + H - 1.2, 0.95, 28);
 
       const ffLobC = addFalseCeiling(houseGroup, 9.458, 18.458, 15.25, 20.75, ffY, H, 0.9);
       addSquareLamp(houseGroup, 11.7, 17.75, ffLobC.trayY);
@@ -3471,7 +3724,7 @@
         addSquareLamp(houseGroup, lx, 1.5, ffNW.dropY);
         addSquareLamp(houseGroup, lx, 14.0, ffNW.dropY);
       });
-      addCeilingFan(houseGroup, 4.0, 6.50, ffNW.trayY);
+      addCeilingFan(houseGroup, 4.0, 7.75, ffNW.trayY);
       addSplitAC(houseGroup, 6.25, 14.75, ffY, H, 'N');
       addRoomLight(houseGroup, 7.2, 7.75, ffNW.trayY - 0.8, 1.25, 24);
 
@@ -3480,7 +3733,8 @@
         addSquareLamp(houseGroup, lx, 1.5, ffNE.dropY);
         addSquareLamp(houseGroup, lx, 14.0, ffNE.dropY);
       });
-      addCeilingFan(houseGroup, 23.67, 6.50, ffNE.trayY);
+      // Center fan directly over the height-adjustable desk & executive office chair
+      addCeilingFan(houseGroup, 24.25, 7.75, ffNE.trayY);
       addSplitAC(houseGroup, 21.4, 14.75, ffY, H, 'N');
       addRoomLight(houseGroup, 20.5, 7.75, ffNE.trayY - 0.8, 1.25, 24);
 
@@ -3494,8 +3748,26 @@
       addSquareLamp(houseGroup, 21.1, 17.75, tCeilFF);
       addSquareLamp(houseGroup, 24.7, 17.75, tCeilFF);
 
-      // FF Roof Slab + 4-Sided Terracotta Hip Roof (leaving Open Terrace open to sky!)
-      addBox(houseGroup, -0.25, PLAN_W + 0.25, roofY, roofY + 0.50, -0.25, 32.85, MAT.exteriorWall, null, sh);
+      // Full Slab Above First Floor (split cleanly ONLY around stairwell opening x: 0.75..10.25, z: 20.75..31.75)
+      addBox(houseGroup, -0.25, PLAN_W + 0.25, roofY, roofY + SLAB_THICK, -0.25, 20.75, MAT.exteriorWall, null, sh);
+      addBox(houseGroup, -0.25, 0.75, roofY, roofY + SLAB_THICK, 20.75, 31.75, MAT.exteriorWall, null, sh);
+      addBox(houseGroup, 10.25, PLAN_W + 0.25, roofY, roofY + SLAB_THICK, 20.75, 31.75, MAT.exteriorWall, null, sh);
+      addBox(houseGroup, -0.25, PLAN_W + 0.25, roofY, roofY + SLAB_THICK, 31.75, 32.85, MAT.exteriorWall, null, sh);
+
+      // Matte Floor Finish across the whole open Roof Floor above FF (no walls — empty space under pitched roof)
+      const roofLandingY = roofY + SLAB_THICK;
+      addFloorSlab(houseGroup, 0.0, PLAN_W, 0.0, 20.75, roofLandingY, 0.04, 'toilet');
+      addFloorSlab(houseGroup, 10.25, PLAN_W, 20.75, 31.75, roofLandingY, 0.04, 'toilet');
+      addFloorSlab(houseGroup, 0.0, 0.75, 20.75, 31.75, roofLandingY, 0.04, 'toilet');
+      addFloorSlab(houseGroup, 0.0, PLAN_W, 31.75, 32.50, roofLandingY, 0.04, 'toilet');
+
+      // Low-eave walkable bounds on the empty Roof Floor (steep 11.2 ft ridge -> comfortable 6.4..11.0 ft standing clearance)
+      collidersROOF.push(
+        { minX: 0.0, maxX: 7.4, minZ: 0.0, maxZ: 20.75 },
+        { minX: 20.2, maxX: PLAN_W, minZ: 0.0, maxZ: 32.85 },
+        { minX: 7.4, maxX: 20.2, minZ: 0.0, maxZ: 7.5 },
+        { minX: 10.4, maxX: 20.2, minZ: 25.0, maxZ: 32.85 }
+      );
 
       const rx1 = -1.75, rx2 = PLAN_W + 1.75;
       const rz1 = -1.75, rz2 = 34.25;
@@ -3504,15 +3776,39 @@
       const ridgeX = PLAN_W * 0.5;            // 13.8335 ft
       const ridgeZ1 = rz1 + halfSpanX;        // 13.8335 ft
       const ridgeZ2 = rz2 - halfSpanX;        // 18.6665 ft
-      const ridgeY = eaveY + 7.5;             // ~25.7 deg classic pitched hip roof
+      const ridgeH = 11.2;                    // ~35.7 deg pitched hip roof (generous walkable headroom across open slab)
+      const ridgeY = eaveY + ridgeH;
+      const hipSlope = ridgeH / halfSpanX;
+      const yW = (x) => eaveY + (x - rx1) * hipSlope;
+      const yE = (x) => eaveY + (rx2 - x) * hipSlope;
+      const yN = (z) => eaveY + (z - rz1) * hipSlope;
+      const yS = (z) => eaveY + (rz2 - z) * hipSlope;
 
-      // 4 Sloped Terracotta Tile Roof Faces
-      addSlopedRoofPanel(houseGroup, [rx1, eaveY, rz1], [rx1, eaveY, rz2], [ridgeX, ridgeY, ridgeZ2], [ridgeX, ridgeY, ridgeZ1], 0.22, MAT.roofTile, MAT.exteriorWall, 4.2); // West
-      addSlopedRoofPanel(houseGroup, [rx2, eaveY, rz2], [rx2, eaveY, rz1], [ridgeX, ridgeY, ridgeZ1], [ridgeX, ridgeY, ridgeZ2], 0.22, MAT.roofTile, MAT.exteriorWall, 4.2); // East
-      addSlopedRoofPanel(houseGroup, [rx2, eaveY, rz1], [rx1, eaveY, rz1], [ridgeX, ridgeY, ridgeZ1], [ridgeX, ridgeY, ridgeZ1], 0.22, MAT.roofTile, MAT.exteriorWall, 4.2); // North Hip
-      addSlopedRoofPanel(houseGroup, [rx1, eaveY, rz2], [rx2, eaveY, rz2], [ridgeX, ridgeY, ridgeZ2], [ridgeX, ridgeY, ridgeZ2], 0.22, MAT.roofTile, MAT.exteriorWall, 4.2); // South Hip
+      // Center ridge tie beams strictly inside the high ridge peak (z: 14.2..18.2 -> zero roof protrusion)
+      for (const bz of [14.4, 16.3, 18.2]) {
+        addBox(houseGroup, 12.1, 15.5, ridgeY - 1.85, ridgeY - 1.60, bz - 0.12, bz + 0.12, MAT.teakWood, null, sh);
+        addSquareLamp(houseGroup, 13.83, bz, ridgeY - 1.85);
+      }
+      addRoomLight(houseGroup, 13.83, 14.5, ridgeY - 1.8, 1.35, 34);
+      addRoomLight(houseGroup, 11.8, 21.5, ridgeY - 2.4, 1.05, 28);
 
-      // Terracotta Ridge Cap & 4 Diagonal Hip Caps
+      // Stand-Alone Tank Tower bay (x: 3.00..9.80, z: 21.60..29.50) + Attic Stair Dormer Vestibule (x: 7.45..13.35, z: 17.50..21.60)
+      const tx1 = 3.00, tx2 = 9.80;
+      const tz1 = 21.60, tz2 = 29.50;
+      const dx1 = 7.45, dx2 = 13.35;
+      const dz1 = 17.50, dz2 = tz1;
+      const roofHoles = [
+        [tx1, tx2, tz1, tz2],
+        [dx1, dx2, dz1, dz2]
+      ];
+
+      // 4-Sided Terracotta Hip Roof clipped cleanly around both Tank Tower & Dormer Vestibule
+      addClippedRoofFace(houseGroup, [[rx1, rz1], [rx1, rz2], [ridgeX, ridgeZ2], [ridgeX, ridgeZ1]], roofHoles, (x) => yW(x), 0.22, MAT.roofTile, MAT.exteriorWall, 4.2);
+      addClippedRoofFace(houseGroup, [[rx2, rz2], [rx2, rz1], [ridgeX, ridgeZ1], [ridgeX, ridgeZ2]], roofHoles, (x) => yE(x), 0.22, MAT.roofTile, MAT.exteriorWall, 4.2);
+      addClippedRoofFace(houseGroup, [[rx2, rz1], [rx1, rz1], [ridgeX, ridgeZ1]], roofHoles, (x, z) => yN(z), 0.22, MAT.roofTile, MAT.exteriorWall, 4.2);
+      addClippedRoofFace(houseGroup, [[rx1, rz2], [rx2, rz2], [ridgeX, ridgeZ2]], roofHoles, (x, z) => yS(z), 0.22, MAT.roofTile, MAT.exteriorWall, 4.2);
+
+      // Terracotta Ridge Cap & Diagonal Hip Caps
       const mainRidge = new THREE.Mesh(new THREE.BoxGeometry(0.45 * FT, 0.30 * FT, (ridgeZ2 - ridgeZ1 + 0.4) * FT), MAT.roofRidge);
       mainRidge.position.set(ridgeX * FT, (ridgeY + 0.24) * FT, ((ridgeZ1 + ridgeZ2) * 0.5) * FT);
       mainRidge.castShadow = true;
@@ -3530,8 +3826,202 @@
       };
       addHipCap(rx1, eaveY, rz1, ridgeX, ridgeY, ridgeZ1);
       addHipCap(rx2, eaveY, rz1, ridgeX, ridgeY, ridgeZ1);
-      addHipCap(rx1, eaveY, rz2, ridgeX, ridgeY, ridgeZ2);
+      addHipCap(rx1, eaveY, rz2, tx1, yS(tz2), tz2);
+      addHipCap(tx2, yS(22.70), 22.70, ridgeX, ridgeY, ridgeZ2);
       addHipCap(rx2, eaveY, rz2, ridgeX, ridgeY, ridgeZ2);
+
+      // -----------------------------------------------------------------------
+      // H2. STAND-ALONE TANK TOWER + DORMER VESTIBULE + DIRECT METAL STAIRCASE & OPENABLE GAP
+      // -----------------------------------------------------------------------
+      const tankSlabY = getTankFloorY(); // roofLandingY + 5.60 (26.60)
+      const tankH = 6.60;                // 6.60 ft full standing headroom inside Tank Room (eye 5.83 ft clears cleanly!)
+      const tankTopY = tankSlabY + tankH;
+      const dormRoofBotY = roofY + 12.25;
+      const dormRoofTopY = tankTopY - 0.08;
+
+      // Flush Interior Weatherproofing Curb Walls around Tank Tower (rising ONLY from roof cut line up to tankSlabY)
+      addBox(houseGroup, tx1, tx1 + 0.45, yW(tx1) - 0.15, tankSlabY, tz1, tz2, MAT.ivoryFlat, null, sh);
+      addBox(houseGroup, tx1, tx2, yS(tz2) - 0.15, tankSlabY, tz2 - 0.45, tz2, MAT.ivoryFlat, null, sh);
+      const nCurbShape = new THREE.Shape();
+      nCurbShape.moveTo(tx1 * FT, (yW(tx1) - 0.15) * FT);
+      nCurbShape.lineTo(dx1 * FT, (yW(dx1) - 0.15) * FT);
+      nCurbShape.lineTo(dx1 * FT, tankSlabY * FT);
+      nCurbShape.lineTo(tx1 * FT, tankSlabY * FT);
+      nCurbShape.closePath();
+      const nCurbMesh = new THREE.Mesh(new THREE.ExtrudeGeometry(nCurbShape, { depth: 0.45 * FT, bevelEnabled: false }), MAT.ivoryFlat);
+      nCurbMesh.position.z = tz1 * FT;
+      nCurbMesh.castShadow = true; nCurbMesh.receiveShadow = true;
+      houseGroup.add(nCurbMesh);
+
+      const eCurbShape = new THREE.Shape();
+      eCurbShape.moveTo(tz1 * FT, (yW(tx2) - 0.15) * FT);
+      eCurbShape.lineTo(22.70 * FT, (yS(22.70) - 0.15) * FT);
+      eCurbShape.lineTo(tz2 * FT, (yS(tz2) - 0.15) * FT);
+      eCurbShape.lineTo(tz2 * FT, tankSlabY * FT);
+      eCurbShape.lineTo(tz1 * FT, tankSlabY * FT);
+      eCurbShape.closePath();
+      const eCurbMesh = new THREE.Mesh(new THREE.ExtrudeGeometry(eCurbShape, { depth: 0.45 * FT, bevelEnabled: false }), MAT.ivoryFlat);
+      eCurbMesh.rotation.y = -Math.PI / 2;
+      eCurbMesh.position.x = tx2 * FT;
+      eCurbMesh.castShadow = true; eCurbMesh.receiveShadow = true;
+      houseGroup.add(eCurbMesh);
+
+      // Dormer Vestibule Cheek Walls (West dx1 & East dx2, ONLY above mainRoofY so open attic below stays wall-free) + Shed Terracotta Roof
+      addBox(houseGroup, dx1, dx1 + 0.35, yW(dx1) - 0.15, dormRoofTopY, dz1, dz2, MAT.ivoryFlat, null, sh);
+      const dEastShape = new THREE.Shape();
+      dEastShape.moveTo(dz1 * FT, (yW(dx2) - 0.15) * FT);
+      dEastShape.lineTo(19.05 * FT, (yW(dx2) - 0.15) * FT);
+      dEastShape.lineTo(dz2 * FT, (yS(dz2) - 0.15) * FT);
+      dEastShape.lineTo(dz2 * FT, dormRoofTopY * FT);
+      dEastShape.lineTo(dz1 * FT, dormRoofBotY * FT);
+      dEastShape.closePath();
+      const dEastMesh = new THREE.Mesh(new THREE.ExtrudeGeometry(dEastShape, { depth: 0.35 * FT, bevelEnabled: false }), MAT.ivoryFlat);
+      dEastMesh.rotation.y = -Math.PI / 2;
+      dEastMesh.position.x = dx2 * FT;
+      dEastMesh.castShadow = true; dEastMesh.receiveShadow = true;
+      houseGroup.add(dEastMesh);
+      // North dormer gable bulkhead strictly ABOVE stair headroom (from yW(x) to dormRoofBotY)
+      const dNorthShape = new THREE.Shape();
+      dNorthShape.moveTo(dx1 * FT, (yW(dx1) - 0.15) * FT);
+      dNorthShape.lineTo(dx2 * FT, (yW(dx2) - 0.15) * FT);
+      dNorthShape.lineTo(dx2 * FT, dormRoofBotY * FT);
+      dNorthShape.lineTo(dx1 * FT, dormRoofBotY * FT);
+      dNorthShape.closePath();
+      const dNorthMesh = new THREE.Mesh(new THREE.ExtrudeGeometry(dNorthShape, { depth: 0.35 * FT, bevelEnabled: false }), MAT.ivoryFlat);
+      dNorthMesh.position.z = dz1 * FT;
+      dNorthMesh.castShadow = true; dNorthMesh.receiveShadow = true;
+      houseGroup.add(dNorthMesh);
+      // Sloped Terracotta Shed Roof capping Dormer Vestibule cleanly from North edge up to Tank Tower North Wall
+      addSlopedRoofPanel(houseGroup, [dx2 + 0.45, dormRoofBotY, dz1 - 0.45], [dx1 - 0.45, dormRoofBotY, dz1 - 0.45], [dx1 - 0.45, dormRoofTopY, dz2], [dx2 + 0.45, dormRoofTopY, dz2], 0.18, MAT.roofTile, MAT.exteriorWall, 3.6);
+
+      // Stand-Alone Tank Tower Floor Slab & Interior Finish (flush within tx1..tx2, tz1..tz2)
+      addBox(houseGroup, tx1, tx2, tankSlabY - 0.30, tankSlabY, tz1, tz2, MAT.exteriorWall, null, sh);
+      addFloorSlab(houseGroup, tx1 + 0.45, tx2 - 0.45, tz1 + 0.45, tz2 - 0.45, tankSlabY, 0.03, 'toilet');
+
+      // 6.6 ft Walled Tank Housing above tankSlabY (flush louvers on West/South/East + North Openable Window & Direct Walk-Through Gap)
+      const tankWallOpt = { floorY: tankSlabY, height: tankH, skirtingSides: [], material: MAT.exteriorWall };
+      addWallWithOpenings(houseGroup, null, { axis: 'Z', start: tz1, end: tz2, wMin: tx1, wMax: tx1 + 0.45, ...tankWallOpt, openings: [{ start: 24.10, end: 27.10, sill: 2.0, top: 4.5, type: 'ventilator', extSide: 0 }] });
+      addWallWithOpenings(houseGroup, null, { axis: 'Z', start: tz1, end: tz2, wMin: tx2 - 0.45, wMax: tx2, ...tankWallOpt, openings: [{ start: 24.10, end: 27.10, sill: 2.0, top: 4.5, type: 'ventilator', extSide: 0 }] });
+      addWallWithOpenings(houseGroup, null, { axis: 'X', start: tx1 + 0.45, end: tx2 - 0.45, wMin: tz2 - 0.45, wMax: tz2, ...tankWallOpt, openings: [{ start: 5.00, end: 7.80, sill: 2.0, top: 4.5, type: 'ventilator', extSide: 0 }] });
+
+      // North Tank Wall (z: 21.60..22.05): FULL WALK-THROUGH GAP (x: 7.50..9.35, sill: 0.0..top: 5.85) + Hinged Openable Window Swung Open!
+      addWallWithOpenings(houseGroup, null, {
+        axis: 'X', start: tx1 + 0.45, end: tx2 - 0.45, wMin: tz1, wMax: tz1 + 0.45, ...tankWallOpt,
+        openings: [
+          { start: 4.50, end: 6.40, sill: 2.2, top: 4.5, type: 'ventilator', extSide: 0 },
+          { start: 7.50, end: 9.35, sill: 0.0, top: 5.85, type: 'arch' }
+        ]
+      });
+      // Glazed Openable Metal Window Frame & Leaf Swung Wide Open (hinged at x=7.50, z=22.05, open 115 deg South-West!)
+      addBox(houseGroup, 7.45, 9.40, tankSlabY + 5.80, tankSlabY + 5.90, tz1 - 0.03, tz1 + 0.48, MAT.anodizedDark, null, sh);
+      addBox(houseGroup, 7.44, 7.54, tankSlabY, tankSlabY + 5.85, tz1 - 0.03, tz1 + 0.48, MAT.anodizedDark, null, sh);
+      addBox(houseGroup, 9.30, 9.40, tankSlabY, tankSlabY + 5.85, tz1 - 0.03, tz1 + 0.48, MAT.anodizedDark, null, sh);
+      const openWinGrp = new THREE.Group();
+      openWinGrp.position.set(7.52 * FT, (tankSlabY + 2.90) * FT, (tz1 + 0.42) * FT);
+      openWinGrp.rotation.y = -1.92; // Swung wide open inward toward SW leaving x=7.50..9.35 unobstructed!
+      const sashBorder = new THREE.Mesh(new THREE.BoxGeometry(1.75 * FT, 5.65 * FT, 0.10 * FT), MAT.anodizedDark);
+      sashBorder.position.set(0.875 * FT, 0, 0);
+      sashBorder.castShadow = true;
+      openWinGrp.add(sashBorder);
+      const sashGlass = new THREE.Mesh(new THREE.BoxGeometry(1.50 * FT, 5.20 * FT, 0.03 * FT), MAT.windowGlass);
+      sashGlass.position.set(0.875 * FT, 0, 0);
+      openWinGrp.add(sashGlass);
+      houseGroup.add(openWinGrp);
+
+      // Tank Room Interior Utility Lamp, Warm Light & Colliders (cleanly walkable all 4 sides around 1.45 ft tank!)
+      addSquareLamp(houseGroup, 6.40, 25.85, tankTopY - 0.15);
+      addRoomLight(houseGroup, 6.40, 24.0, tankTopY - 0.6, 0.95, 16);
+      collidersTANK.push(
+        { minX: 0.0, maxX: tx1 + 0.45, minZ: 20.0, maxZ: 32.0 },          // Solid West exterior bound
+        { minX: tx2 - 0.45, maxX: 20.0, minZ: 20.0, maxZ: 32.0 },         // Solid East exterior bound
+        { minX: 0.0, maxX: 20.0, minZ: tz2 - 0.45, maxZ: 35.0 },          // Solid South exterior bound
+        { minX: 0.0, maxX: 7.50, minZ: 20.0, maxZ: tz1 + 0.45 },          // Solid North wall West of open gap
+        { minX: 9.35, maxX: 20.0, minZ: 20.0, maxZ: tz1 + 0.45 },         // Solid North jamb East of open gap
+        { minX: 4.95, maxX: 7.85, minZ: 24.40, maxZ: 27.30 }              // Blue tank plinth collider
+      );
+
+      // Cylindrical Blue Overhead Water Tank inside Tank Room (radius 1.45 ft centered x=6.40, z=25.85 -> 1.50+ ft clear all around!)
+      for (const sz of [24.8, 26.9]) {
+        addBox(houseGroup, 5.1, 7.7, tankSlabY, tankSlabY + 0.42, sz - 0.25, sz + 0.25, MAT.exteriorWall, null, sh);
+      }
+      const tankCyl = new THREE.Mesh(new THREE.CylinderGeometry(1.45 * FT, 1.45 * FT, 3.60 * FT, 24), MAT.waterTankBlue);
+      tankCyl.position.set(6.40 * FT, (tankSlabY + 2.22) * FT, 25.85 * FT);
+      tankCyl.castShadow = true;
+      houseGroup.add(tankCyl);
+      const tankLid = new THREE.Mesh(new THREE.CylinderGeometry(0.75 * FT, 0.75 * FT, 0.24 * FT, 18), MAT.anodizedDark);
+      tankLid.position.set(6.40 * FT, (tankSlabY + 4.08) * FT, 25.85 * FT);
+      houseGroup.add(tankLid);
+
+      // Direct Straight Axis-Aligned MS Metal Staircase (x: 11.20..13.10, z: 13.60 -> 19.60) + Dormer Steel Bridge Landing (x: 7.50..13.10, z: 19.60..21.60)
+      const msZ1 = 13.60, msZ2 = 19.60;
+      const msX1 = 11.25, msX2 = 13.05;
+      const msSteps = 9;
+      const msRise = tankSlabY - roofLandingY; // 5.60 ft
+      // Steel Landing Bridge Platform directly in front of North Tank Gap (x: 7.50..13.10, z: 19.60..21.60)
+      addBox(houseGroup, 7.50, 13.10, tankSlabY - 0.16, tankSlabY, msZ2, tz1, MAT.anodizedDark, null, sh);
+      // Slim interior support post at NE landing corner (reaches tankSlabY cleanly beneath dormer roof!)
+      addBox(houseGroup, 12.88, 13.12, roofLandingY, tankSlabY - 0.16, 21.30, 21.55, MAT.anodizedDark, collidersROOF, sh);
+      for (let s = 0; s < msSteps; s++) {
+        const zA = msZ1 + (s / msSteps) * (msZ2 - msZ1);
+        const zB = msZ1 + ((s + 1) / msSteps) * (msZ2 - msZ1);
+        const stepTop = roofLandingY + ((s + 1) / msSteps) * msRise;
+        addBox(houseGroup, msX1, msX2, stepTop - 0.12, stepTop, zA, zB, MAT.anodizedDark, null, sh);
+        addBox(houseGroup, msX1 + 0.04, msX2 - 0.04, stepTop, stepTop + 0.03, zA + 0.04, zB - 0.04, MAT.brushedSteel, null, sh);
+      }
+      // Twin diagonal steel stringer beams & handrails on the metal staircase
+      for (const sx of [msX1 - 0.04, msX2 + 0.04]) {
+        const pBot = new THREE.Vector3(sx * FT, roofLandingY * FT, msZ1 * FT);
+        const pTop = new THREE.Vector3(sx * FT, tankSlabY * FT, msZ2 * FT);
+        const strMesh = new THREE.Mesh(new THREE.BoxGeometry(0.10 * FT, 0.24 * FT, pBot.distanceTo(pTop)), MAT.anodizedDark);
+        strMesh.position.copy(pBot).add(pTop).multiplyScalar(0.5);
+        strMesh.lookAt(pTop);
+        strMesh.castShadow = true;
+        houseGroup.add(strMesh);
+        const rH = 2.65;
+        const rBot = new THREE.Vector3(sx * FT, (roofLandingY + rH) * FT, msZ1 * FT);
+        const rTop = new THREE.Vector3(sx * FT, (tankSlabY + rH) * FT, msZ2 * FT);
+        const railBar = new THREE.Mesh(new THREE.BoxGeometry(0.08 * FT, 0.08 * FT, rBot.distanceTo(rTop)), MAT.brushedSteel);
+        railBar.position.copy(rBot).add(rTop).multiplyScalar(0.5);
+        railBar.lookAt(rTop);
+        houseGroup.add(railBar);
+        for (const kt of [0.04, 0.36, 0.68, 0.96]) {
+          const pz = msZ1 + kt * (msZ2 - msZ1);
+          const pyBot = roofLandingY + kt * msRise;
+          addBox(houseGroup, sx - 0.04, sx + 0.04, pyBot, pyBot + rH, pz - 0.04, pz + 0.04, MAT.anodizedDark, null, sh);
+        }
+      }
+      // Bridge platform safety pipe guardrail along exposed West/South sides (leaving stair entry z=19.6 & tank gap x=7.50..9.35 open!)
+      addBox(houseGroup, 7.50, 7.58, tankSlabY, tankSlabY + 2.65, msZ2, tz1, MAT.brushedSteel, null, sh);
+      addBox(houseGroup, 7.50, msX1, tankSlabY + 2.55, tankSlabY + 2.65, msZ2 - 0.04, msZ2 + 0.04, MAT.brushedSteel, null, sh);
+      // Slim side colliders in ROOF mode keeping open walk clear into stair mouth (z: 13.6) while blocking walking sideways into stairs
+      collidersROOF.push(
+        { minX: msX1 - 0.15, maxX: msX1 + 0.20, minZ: msZ1 + 0.4, maxZ: tz1 },
+        { minX: msX2 - 0.20, maxX: msX2 + 0.15, minZ: msZ1 + 0.4, maxZ: tz1 },
+        { minX: 7.50, maxX: msX1, minZ: msZ2 - 0.1, maxZ: tz1 }
+      );
+
+      // Stand-Alone Tank Tower Own 4-Sided Terracotta Tiled Hip Roof (inset neatly with 0.9 ft eaves)
+      const trx1 = tx1 - 0.90, trx2 = tx2 + 0.90;
+      const trz1 = tz1 - 0.90, trz2 = tz2 + 0.90;
+      const tEaveY = tankTopY - 0.08;
+      const tHalfX = (trx2 - trx1) * 0.5;
+      const tRidgeX = (trx1 + trx2) * 0.5;
+      const tRidgeZ1 = trz1 + tHalfX;
+      const tRidgeZ2 = trz2 - tHalfX;
+      const tRidgeY = tEaveY + 2.65;
+      addSlopedRoofPanel(houseGroup, [trx1, tEaveY, trz1], [trx1, tEaveY, trz2], [tRidgeX, tRidgeY, tRidgeZ2], [tRidgeX, tRidgeY, tRidgeZ1], 0.20, MAT.roofTile, MAT.exteriorWall, 3.0);
+      addSlopedRoofPanel(houseGroup, [trx2, tEaveY, trz2], [trx2, tEaveY, trz1], [tRidgeX, tRidgeY, tRidgeZ1], [tRidgeX, tRidgeY, tRidgeZ2], 0.20, MAT.roofTile, MAT.exteriorWall, 3.0);
+      addSlopedRoofPanel(houseGroup, [trx2, tEaveY, trz1], [trx1, tEaveY, trz1], [tRidgeX, tRidgeY, tRidgeZ1], [tRidgeX, tRidgeY, tRidgeZ1], 0.20, MAT.roofTile, MAT.exteriorWall, 3.0);
+      addSlopedRoofPanel(houseGroup, [trx1, tEaveY, trz2], [trx2, tEaveY, trz2], [tRidgeX, tRidgeY, tRidgeZ2], [tRidgeX, tRidgeY, tRidgeZ2], 0.20, MAT.roofTile, MAT.exteriorWall, 3.0);
+
+      const tRidge = new THREE.Mesh(new THREE.BoxGeometry(0.40 * FT, 0.26 * FT, (tRidgeZ2 - tRidgeZ1 + 0.42) * FT), MAT.roofRidge);
+      tRidge.position.set(tRidgeX * FT, (tRidgeY + 0.18) * FT, ((tRidgeZ1 + tRidgeZ2) * 0.5) * FT);
+      tRidge.castShadow = true;
+      houseGroup.add(tRidge);
+      addHipCap(trx1, tEaveY, trz1, tRidgeX, tRidgeY, tRidgeZ1);
+      addHipCap(trx2, tEaveY, trz1, tRidgeX, tRidgeY, tRidgeZ1);
+      addHipCap(trx1, tEaveY, trz2, tRidgeX, tRidgeY, tRidgeZ2);
+      addHipCap(trx2, tEaveY, trz2, tRidgeX, tRidgeY, tRidgeZ2);
 
       // -----------------------------------------------------------------------
       // I. FURNITURE, APPLIANCES, BATHROOM FIXTURES & ACCURATE ELECTRICAL SWITCHES
@@ -3667,19 +4157,21 @@
       gf_lobby:        { x: 13.9, z: 18.0, mode: 'GF', yaw: 0.0,   pitch: -0.02, label: 'GF Central Lobby' },
       gf_bed_nw:       { x: 9.6,  z: 11.8, mode: 'GF', yaw: 0.85,  pitch: -0.04, label: 'GF NW Bedroom' },
       gf_bed_ne:       { x: 18.1, z: 11.8, mode: 'GF', yaw: -0.85, pitch: -0.04, label: 'GF NE Bedroom' },
-      gf_toilet_l:     { x: 5.2,  z: 16.5, mode: 'GF', yaw: 3.14,  pitch: -0.08, label: 'GF West Toilet' },
+      gf_toilet_l:     { x: 5.2,  z: 16.5, mode: 'GF', yaw: 3.14,  pitch: -0.08, label: 'GF West / Common Toilet' },
       gf_toilet_r:     { x: 22.4, z: 16.5, mode: 'GF', yaw: 3.14,  pitch: -0.08, label: 'GF East Toilet' },
-      gf_toilet_stair: { x: 7.4,  z: 22.5, mode: 'GF', yaw: 1.57,  pitch: -0.04, label: 'Under-Stair Toilet' },
+      gf_store:        { x: 7.4,  z: 22.5, mode: 'GF', yaw: 1.57,  pitch: -0.04, label: 'Under-Stair Store Room' },
       gf_stair_bot:    { x: 11.8, z: 30.0, mode: 'GF', yaw: 1.57,  pitch: 0.10,  label: 'Staircase Entry' },
 
       ff_family:       { x: 16.2, z: 26.8, mode: 'FF', yaw: -1.45, pitch: -0.04, label: 'FF Family Seating' },
       ff_terrace:      { x: 10.4, z: 41.8, mode: 'FF', yaw: -0.18, pitch: 0.03,  label: 'FF Open Terrace' },
       ff_lobby:        { x: 13.9, z: 18.0, mode: 'FF', yaw: 3.14,  pitch: -0.02, label: 'FF Central Lobby' },
       ff_bed_nw:       { x: 9.6,  z: 11.8, mode: 'FF', yaw: 0.85,  pitch: -0.04, label: 'FF NW Bedroom' },
-      ff_bed_ne:       { x: 18.1, z: 11.8, mode: 'FF', yaw: -0.85, pitch: -0.04, label: 'FF NE Bedroom' },
+      ff_office:       { x: 18.6, z: 10.6, mode: 'FF', yaw: -1.12, pitch: -0.05, label: 'FF Home Office' },
       ff_toilet_l:     { x: 5.2,  z: 16.5, mode: 'FF', yaw: 3.14,  pitch: -0.08, label: 'FF West Toilet' },
       ff_toilet_r:     { x: 22.4, z: 16.5, mode: 'FF', yaw: 3.14,  pitch: -0.08, label: 'FF East Toilet' },
-      ff_stair_top:    { x: 11.8, z: 22.5, mode: 'FF', yaw: 1.57,  pitch: -0.18, label: 'Stairwell Landing' }
+      ff_stair_top:    { x: 11.8, z: 22.5, mode: 'FF', yaw: 1.57,  pitch: -0.18, label: 'Stairwell Landing' },
+      roof_floor:      { x: 12.15, z: 10.8, mode: 'ROOF', yaw: 3.14, pitch: -0.04, label: 'Open Roof Floor & Tank Staircase' },
+      tank_room:       { x: 8.45,  z: 23.0, mode: 'TANK_ROOM', yaw: 0.42, pitch: -0.08, label: 'Tank Tower Chamber' }
     };
 
     function teleportTo(preset) {
@@ -3687,8 +4179,19 @@
       player.x = preset.x;
       player.z = preset.z;
       player.mode = preset.mode;
-      player.currentFloor = preset.mode === 'FF' ? 1 : 0;
-      player.floorY = preset.mode === 'FF' ? getFFY() : getGFY();
+      if (preset.mode === 'TANK_ROOM') {
+        player.currentFloor = 2;
+        player.floorY = getTankFloorY();
+      } else if (preset.mode === 'ROOF') {
+        player.currentFloor = 2;
+        player.floorY = getRoofLandingY();
+      } else if (preset.mode === 'FF') {
+        player.currentFloor = 1;
+        player.floorY = getFFY();
+      } else {
+        player.currentFloor = 0;
+        player.floorY = getGFY();
+      }
       if (typeof preset.yaw === 'number') player.yaw = preset.yaw;
       if (typeof preset.pitch === 'number') player.pitch = preset.pitch;
       mapOverrideFloor = null;
@@ -3724,7 +4227,7 @@
       let nx = player.x + dx;
       let nz = player.z + dz;
 
-      // Seamless entry/exit between GF, U-Shaped Staircase, and FF
+      // Seamless entry/exit between GF, GF->FF Stairs, FF, FF->Roof Stairs & Roof Tower
       if (player.mode === 'GF') {
         if (nx < 10.25 && player.x >= 9.75 && nz >= 28.35 && nz <= 31.65) {
           player.mode = 'STAIRS';
@@ -3732,6 +4235,26 @@
       } else if (player.mode === 'FF') {
         if (nx < 10.25 && player.x >= 9.75 && nz >= 20.85 && nz <= 24.15) {
           player.mode = 'STAIRS';
+        } else if (nx < 10.25 && player.x >= 9.75 && nz >= 28.35 && nz <= 31.65) {
+          player.mode = 'STAIRS_UP';
+        }
+      } else if (player.mode === 'ROOF') {
+        if (nx < 10.25 && player.x >= 9.75 && nz >= 20.85 && nz <= 24.15) {
+          player.mode = 'STAIRS_UP';
+        } else if (nx >= 11.20 && nx <= 13.10 && nz >= 13.55 && player.z < 14.15) {
+          player.mode = 'STAIRS_TANK';
+        }
+      } else if (player.mode === 'STAIRS_TANK') {
+        if (nz < 13.50) {
+          player.mode = 'ROOF';
+          player.floorY = getRoofLandingY();
+        } else if (nz > 21.65 && nx >= 7.50 && nx <= 9.35) {
+          player.mode = 'TANK_ROOM';
+          player.floorY = getTankFloorY();
+        }
+      } else if (player.mode === 'TANK_ROOM') {
+        if (nz < 21.55 && nx >= 7.50 && nx <= 9.35) {
+          player.mode = 'STAIRS_TANK';
         }
       } else if (player.mode === 'STAIRS') {
         if (nx > 10.30 && nz >= 28.25 && nz <= 31.75) {
@@ -3745,9 +4268,21 @@
           player.floorY = getFFY();
           updateFloorButtons();
         }
+      } else if (player.mode === 'STAIRS_UP') {
+        if (nx > 10.30 && nz >= 28.25 && nz <= 31.75) {
+          player.mode = 'FF';
+          player.currentFloor = 1;
+          player.floorY = getFFY();
+          updateFloorButtons();
+        } else if (nx > 10.30 && nz >= 20.75 && nz <= 24.25) {
+          player.mode = 'ROOF';
+          player.currentFloor = 2;
+          player.floorY = getRoofLandingY();
+          updateFloorButtons();
+        }
       }
 
-      if (player.mode === 'STAIRS') {
+      if (player.mode === 'STAIRS' || player.mode === 'STAIRS_UP') {
         const stairBounds = [
           { minX: 0.0, maxX: 0.75, minZ: 20.0, maxZ: 32.5 },
           { minX: 0.0, maxX: 10.5, minZ: 20.0, maxZ: 20.75 },
@@ -3761,16 +4296,30 @@
           }
         }
         player.x = nx; player.z = nz;
-        player.floorY = getStairElevation(nx, nz);
+        const isUp = player.mode === 'STAIRS_UP';
+        const baseY = isUp ? getFFY() : getGFY();
+        player.floorY = getStairElevation(nx, nz, baseY);
 
-        const midY = getGFY() + getFloorToFloor() * 0.5;
-        const fl = player.floorY >= midY ? 1 : 0;
+        const midY = baseY + getFloorToFloor() * 0.5;
+        const fl = isUp ? (player.floorY >= midY ? 2 : 1) : (player.floorY >= midY ? 1 : 0);
         if (fl !== player.currentFloor) {
           player.currentFloor = fl;
           updateFloorButtons();
         }
+      } else if (player.mode === 'STAIRS_TANK') {
+        // Clamp cleanly inside angled metal staircase (z: 13.4..19.6, x: 11.25..13.05) + dormer bridge landing (x: 7.50..13.10, z: 19.6..21.55; tank gap x: 7.50..9.35 opens to 21.75)
+        if (nz < 19.60) {
+          nx = Math.max(11.25 + PLAYER_RADIUS * 0.75, Math.min(13.05 - PLAYER_RADIUS * 0.75, nx));
+        } else {
+          nx = Math.max(7.50 + PLAYER_RADIUS * 0.65, Math.min(13.05 - PLAYER_RADIUS * 0.65, nx));
+          const maxBridgeZ = (nx >= 7.50 && nx <= 9.35) ? 21.75 : 21.55;
+          nz = Math.min(maxBridgeZ, nz);
+        }
+        player.x = nx; player.z = nz;
+        const t = Math.max(0, Math.min(1, (nz - 13.60) / 6.0));
+        player.floorY = getRoofLandingY() + t * (getTankFloorY() - getRoofLandingY());
       } else {
-        const colList = player.mode === 'FF' ? collidersFF : collidersGF;
+        const colList = player.mode === 'TANK_ROOM' ? collidersTANK : (player.mode === 'ROOF' ? collidersROOF : (player.mode === 'FF' ? collidersFF : collidersGF));
         for (let p = 0; p < 2; p++) {
           for (const b of colList) {
             const res = resolveCircleAABB(nx, nz, PLAYER_RADIUS, b);
@@ -3778,7 +4327,7 @@
           }
         }
         player.x = nx; player.z = nz;
-        player.floorY = player.mode === 'FF' ? getFFY() : getGFY();
+        player.floorY = player.mode === 'TANK_ROOM' ? getTankFloorY() : (player.mode === 'ROOF' ? getRoofLandingY() : (player.mode === 'FF' ? getFFY() : getGFY()));
       }
     }
 
@@ -3810,21 +4359,35 @@
       const x = player.x, z = player.z;
       if (player.mode === 'STAIRS') {
         const pct = Math.round(((player.floorY - getGFY()) / getFloorToFloor()) * 100);
-        return `Staircase • ${pct}% Elevation`;
+        return `Staircase (GF → FF) • ${pct}% Elevation`;
+      }
+      if (player.mode === 'STAIRS_UP') {
+        const pct = Math.round(((player.floorY - getFFY()) / getFloorToFloor()) * 100);
+        return `Upper Staircase (to Roof Floor) • ${pct}% Elevation`;
+      }
+      if (player.mode === 'STAIRS_TANK') {
+        const pct = Math.round(((player.floorY - getRoofLandingY()) / (getTankFloorY() - getRoofLandingY())) * 100);
+        return `Metal Staircase (to Tank Tower) • ${pct}% Elevation`;
+      }
+      if (player.mode === 'TANK_ROOM') {
+        return `Tank Tower Chamber • Overhead Water Tank`;
+      }
+      if (player.mode === 'ROOF') {
+        return `Open Roof Floor • Tank Tower & Metal Staircase`;
       }
       const fl = player.currentFloor === 1 ? 'FF' : 'GF';
       if (z < 15.0) {
-        return x < 13.83 ? `${fl} NW Bedroom • 12'-10" × 14'-0"` : `${fl} NE Bedroom • 12'-10" × 14'-0"`;
+        if (x < 13.83) return `${fl} NW Bedroom • 12'-10" × 14'-0"`;
+        return fl === 'FF' ? `FF Home Office • 12'-10" × 14'-0"` : `GF NE Bedroom • 12'-10" × 14'-0"`;
       }
       if (z < 20.5) {
-        if (x < 9.25) return `${fl} West Toilet • 8'-3" × 5'-0"`;
+        if (x < 9.25) return player.currentFloor === 0 ? `GF Common & West Toilet • 8'-3" × 5'-0"` : `FF West Toilet • 8'-3" × 5'-0"`;
         if (x > 18.7) return `${fl} East Toilet • 8'-0" × 5'-0"`;
         return `${fl} Central Lobby • 9'-0" × 4'-9"`;
       }
       if (z < 32.1) {
         if (player.currentFloor === 0 && x < 10.1) {
-          if (z < 24.4) return `Under-Stair Toilet • 9'-2" × 3'-9"`;
-          if (x < 4.5 && z < 28.2) return `Under-Stair Store`;
+          if (z < 24.4 || (x < 4.5 && z < 28.2)) return `Under-Stair Store Room`;
           return `GF Staircase Hall`;
         }
         if (x >= 14.5) {
@@ -3857,13 +4420,14 @@
     const MAP_SCALE = 6.0;
 
     function getDisplayedMapFloor() {
-      return mapOverrideFloor !== null ? mapOverrideFloor : player.currentFloor;
+      if (mapOverrideFloor !== null) return mapOverrideFloor;
+      return player.currentFloor >= 1 ? 1 : 0;
     }
 
     function drawMinimap() {
       const ctx = mapCtx;
       const isFF = getDisplayedMapFloor() === 1;
-      mapTitleEl.textContent = isFF ? 'First Floor' : 'Ground Floor';
+      mapTitleEl.textContent = player.currentFloor === 2 && mapOverrideFloor === null ? 'Roof Floor / FF' : (isFF ? 'First Floor' : 'Ground Floor');
       btnMapFlip.textContent = isFF ? 'Show GF' : 'Show FF';
 
       ctx.clearRect(0, 0, mapCanvas.width, mapCanvas.height);
@@ -3890,25 +4454,33 @@
         ctx.fillText(text, x * MAP_SCALE, z * MAP_SCALE);
       };
 
-      // Bedrooms + subtle furniture footprints (6'x6.5' beds, 2' tables, wardrobes, integrated 4'x2' desks)
+      // NW Bedroom + NE Bedroom (GF) / NE Home Office (FF)
       box(0.75, 0.75, 12.83, 14.0, '#1e293b', '#94a3b8');
       box(14.08, 0.75, 12.84, 14.0, '#1e293b', '#94a3b8');
-      box(0.75, 3.50, 6.5, 6.0, 'rgba(148,163,184,0.16)', 'rgba(148,163,184,0.35)');
-      box(0.75, 1.50, 1.65, 2.0, 'rgba(148,163,184,0.12)', null);
-      box(0.75, 9.50, 1.65, 2.0, 'rgba(148,163,184,0.12)', null);
+      box(0.75, 4.75, 6.5, 6.0, 'rgba(148,163,184,0.16)', 'rgba(148,163,184,0.35)');
+      box(0.75, 2.75, 1.65, 2.0, 'rgba(148,163,184,0.12)', null);
+      box(0.75, 10.75, 1.65, 2.0, 'rgba(148,163,184,0.12)', null);
       box(11.58, 2.0, 2.0, 8.0, 'rgba(148,163,184,0.22)', null);
-      box(0.75, 12.75, 4.0, 2.0, 'rgba(148,163,184,0.18)', null);
-
-      box(20.42, 3.50, 6.5, 6.0, 'rgba(148,163,184,0.16)', 'rgba(148,163,184,0.35)');
-      box(25.27, 1.50, 1.65, 2.0, 'rgba(148,163,184,0.12)', null);
-      box(25.27, 9.50, 1.65, 2.0, 'rgba(148,163,184,0.12)', null);
-      box(14.08, 2.0, 2.0, 8.0, 'rgba(148,163,184,0.22)', null);
-      box(22.92, 12.75, 4.0, 2.0, 'rgba(148,163,184,0.18)', null);
 
       lbl('BEDROOM', 7.16, 7.0, 7.8, '#f8fafc');
       lbl("12'10\"×14'", 7.16, 8.8, 6.5, '#94a3b8');
-      lbl('BEDROOM', 20.5, 7.0, 7.8, '#f8fafc');
-      lbl("12'10\"×14'", 20.5, 8.8, 6.5, '#94a3b8');
+
+      if (!isFF) {
+        box(20.42, 4.75, 6.5, 6.0, 'rgba(148,163,184,0.16)', 'rgba(148,163,184,0.35)');
+        box(25.27, 2.75, 1.65, 2.0, 'rgba(148,163,184,0.12)', null);
+        box(25.27, 10.75, 1.65, 2.0, 'rgba(148,163,184,0.12)', null);
+        box(14.08, 2.0, 2.0, 8.0, 'rgba(148,163,184,0.22)', null);
+        lbl('BEDROOM', 20.5, 7.0, 7.8, '#f8fafc');
+        lbl("12'10\"×14'", 20.5, 8.8, 6.5, '#94a3b8');
+      } else {
+        // Home Office desk, dual monitors, chair, bookshelf & reading lounge on minimap
+        box(24.15, 4.25, 2.73, 7.0, 'rgba(180,122,72,0.38)', 'rgba(251,191,36,0.45)');
+        box(22.2, 6.9, 1.6, 1.7, 'rgba(148,163,184,0.25)', null);
+        box(14.08, 2.0, 1.57, 8.5, 'rgba(148,163,184,0.28)', null);
+        box(17.5, 1.5, 2.3, 2.1, 'rgba(148,163,184,0.20)', null);
+        lbl('HOME OFFICE', 20.5, 7.0, 7.4, '#f8fafc');
+        lbl("12'10\"×14'", 20.5, 8.8, 6.5, '#94a3b8');
+      }
 
       // Toilets & Lobby
       box(0.75, 15.25, 8.25, 5.0, '#172033', '#64748b');
@@ -3944,8 +4516,8 @@
         box(14.75, 29.05, 2.5, 2.67, 'rgba(148,163,184,0.28)', null);
         box(17.45, 29.55, 9.43, 2.2, 'rgba(185,156,127,0.32)', 'rgba(185,156,127,0.55)');
       } else {
-        box(23.85, 20.78, 3.05, 10.94, 'rgba(148,163,184,0.20)', null);
-        box(17.40, 20.78, 6.45, 3.07, 'rgba(148,163,184,0.20)', null);
+        box(23.85, 20.78, 3.05, 10.94, 'rgba(34,56,77,0.72)', 'rgba(96,165,250,0.45)');
+        box(17.40, 20.78, 6.45, 3.07, 'rgba(34,56,77,0.72)', 'rgba(96,165,250,0.45)');
       }
       lbl(isFF ? 'FAMILY' : 'KITCHEN', 20.5, 25.4, 7.8, '#f8fafc');
       lbl(isFF ? 'SEATING' : "12'5\"×11'", 20.5, 27.2, 6.8, '#94a3b8');
@@ -3953,8 +4525,8 @@
       if (!isFF) {
         box(0.75, 32.5, 19.25, 14.0, '#1e293b', '#94a3b8');
         box(1.5, 32.5, 7.0, 1.45, 'rgba(148,163,184,0.18)', null);
-        box(1.2, 42.9, 7.6, 2.9, 'rgba(148,163,184,0.18)', null);
-        box(1.2, 39.2, 2.9, 3.7, 'rgba(148,163,184,0.18)', null);
+        box(1.2, 42.9, 7.6, 2.9, 'rgba(34,56,77,0.72)', 'rgba(96,165,250,0.45)');
+        box(1.2, 39.2, 2.9, 3.7, 'rgba(34,56,77,0.72)', 'rgba(96,165,250,0.45)');
         box(14.0, 35.0, 3.2, 4.8, 'rgba(148,163,184,0.18)', 'rgba(148,163,184,0.35)');
         lbl('LIVING ROOM', 10.4, 38.8, 8.2, '#f8fafc');
         lbl("19'3\"×14'0\"", 10.4, 40.7, 6.8, '#94a3b8');
@@ -3980,7 +4552,7 @@
       }
 
       // Live Directional Player Arrow (shown when viewing player's active floor)
-      if (getDisplayedMapFloor() === player.currentFloor) {
+      if (getDisplayedMapFloor() === (player.currentFloor >= 1 ? 1 : 0)) {
         const px = player.x * MAP_SCALE;
         const pz = player.z * MAP_SCALE;
         const lookAngle = Math.atan2(-Math.cos(player.yaw), -Math.sin(player.yaw));
@@ -4020,13 +4592,13 @@
 
       let key = null;
       if (fz < 15.0) {
-        key = fx < 13.8 ? (isFF ? 'ff_bed_nw' : 'gf_bed_nw') : (isFF ? 'ff_bed_ne' : 'gf_bed_ne');
+        key = fx < 13.8 ? (isFF ? 'ff_bed_nw' : 'gf_bed_nw') : (isFF ? 'ff_office' : 'gf_bed_ne');
       } else if (fz < 20.5) {
         if (fx < 9.3) key = isFF ? 'ff_toilet_l' : 'gf_toilet_l';
         else if (fx > 18.6) key = isFF ? 'ff_toilet_r' : 'gf_toilet_r';
         else key = isFF ? 'ff_lobby' : 'gf_lobby';
       } else if (fz < 32.1) {
-        if (fx < 10.2) key = isFF ? 'ff_stair_top' : (fz < 24.4 ? 'gf_toilet_stair' : 'gf_stair_bot');
+        if (fx < 10.2) key = isFF ? 'ff_stair_top' : (fz < 24.4 ? 'gf_store' : 'gf_stair_bot');
         else key = isFF ? 'ff_family' : 'gf_kitchen';
       } else {
         if (isFF) {
@@ -4293,10 +4865,12 @@
     // Floor Switcher Buttons
     const btnGF = document.getElementById('btn-floor-gf');
     const btnFF = document.getElementById('btn-floor-ff');
+    const btnRoof = document.getElementById('btn-floor-roof');
     function updateFloorButtons() {
-      const isFF = player.currentFloor === 1;
-      btnGF.className = `px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${!isFF ? 'bg-amber-500 text-slate-950 shadow-sm' : 'text-slate-300 hover:text-white'}`;
-      btnFF.className = `px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${isFF ? 'bg-amber-500 text-slate-950 shadow-sm' : 'text-slate-300 hover:text-white'}`;
+      const fl = player.currentFloor;
+      btnGF.className = `px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${fl === 0 ? 'bg-amber-500 text-slate-950 shadow-sm' : 'text-slate-300 hover:text-white'}`;
+      btnFF.className = `px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${fl === 1 ? 'bg-amber-500 text-slate-950 shadow-sm' : 'text-slate-300 hover:text-white'}`;
+      btnRoof.className = `px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-all ${fl === 2 ? 'bg-amber-500 text-slate-950 shadow-sm' : 'text-slate-300 hover:text-white'}`;
     }
     btnGF.addEventListener('click', () => {
       if (player.mode === 'GF' && viewMode === 'walkthrough') return;
@@ -4307,6 +4881,11 @@
       if (player.mode === 'FF' && viewMode === 'walkthrough') return;
       teleportTo(ROOM_PRESETS.ff_family);
       showToast('First Floor — Family Seating');
+    });
+    btnRoof.addEventListener('click', () => {
+      if (player.mode === 'ROOF' && viewMode === 'walkthrough') return;
+      teleportTo(ROOM_PRESETS.roof_floor);
+      showToast('Open Roof Floor — Whole Slab Under Roof & Tank Ladder');
     });
 
     // Lighting Ambience Switcher Buttons
@@ -4377,9 +4956,15 @@
 
       rebuildHouse();
 
-      // Keep camera smoothly grounded on GF, Stairs, or FF without losing X/Z/Look
-      if (player.mode === 'FF') player.floorY = getFFY();
-      else if (player.mode === 'STAIRS') player.floorY = getStairElevation(player.x, player.z);
+      // Keep camera smoothly grounded on GF, Stairs, FF, Upper Stairs, Roof Floor, Metal Tank Stairs, or Tank Room
+      if (player.mode === 'TANK_ROOM') player.floorY = getTankFloorY();
+      else if (player.mode === 'STAIRS_TANK') {
+        const t = Math.max(0, Math.min(1, (player.z - 13.60) / 6.0));
+        player.floorY = getRoofLandingY() + t * (getTankFloorY() - getRoofLandingY());
+      } else if (player.mode === 'ROOF') player.floorY = getRoofLandingY();
+      else if (player.mode === 'FF') player.floorY = getFFY();
+      else if (player.mode === 'STAIRS') player.floorY = getStairElevation(player.x, player.z, getGFY());
+      else if (player.mode === 'STAIRS_UP') player.floorY = getStairElevation(player.x, player.z, getFFY());
       else player.floorY = getGFY();
       if (viewMode === 'orbit') syncOrbitCamera();
       else syncCameraToPlayer(0);
