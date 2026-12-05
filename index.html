@@ -3407,12 +3407,11 @@
         addBox(houseGroup, 20.78, 26.77, topY - 0.07, topY, z1, z1 + 1.19, MAT.blackGranite, null, sh);
       }
 
-      // L-Shaped Verandah Architectural Columns (EXACTLY 4 Columns in Front + 2 along East, Stacked Stone + Cream Capitals)
+      // L-Shaped Verandah Architectural Columns (3 Columns in Front framing steps + none on East side until Kitchen at Z=32.5)
       const verEaveY = gfY + H - 0.75;
       const stoneTopY = verEaveY - 1.15;
       const verandahCols = [
-        [0.52, 52.48], [10.35, 52.48], [20.33, 52.48], [27.15, 52.48],
-        [27.15, 45.8], [27.15, 39.2]
+        [0.52, 52.48], [20.33, 52.48], [27.15, 52.48]
       ];
       for (const [cx, cz] of verandahCols) {
         addBox(houseGroup, cx - 0.50, cx + 0.50, gfY, stoneTopY, cz - 0.50, cz + 0.50, MAT.stoneCladding, collidersGF, { cast: true, receive: true, worldTileSpan: 4.0 });
@@ -3436,7 +3435,7 @@
         houseGroup.add(bush);
       };
       addPorchPlant(1.8, 51.6);
-      addPorchPlant(11.6, 51.6);
+      addPorchPlant(19.0, 51.6);
       addPorchPlant(19.3, 45.8);
 
       // Open L-Shaped Verandah edge safety colliders (no railing, keeping SE steps entry x: 20.80..26.75 open!)
