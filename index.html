@@ -2716,11 +2716,8 @@
       const roofLandingY = getRoofLandingY();
       const sh = { cast: true, receive: true };
 
-      // 1. Ground Floor -> First Floor U-Shaped Staircase
+      // 1. Ground Floor -> First Floor U-Shaped Staircase (only interior flight; Roof accessed via exterior spiral stair)
       const { ySW, yNW, stepH, waistT } = buildUStairFlights(group, gfY, true);
-
-      // 2. First Floor -> Upper Roof Terrace U-Shaped Staircase (inside enclosed Stair Tower)
-      buildUStairFlights(group, ffY, false);
 
       // Merged Under-Stair Store Room (combines old under-stair toilet + store into one continuous room, accessed from East Kitchen Lobby)
       const soffitNW = yNW - waistT - 0.05;
@@ -2788,13 +2785,13 @@
       group.add(spandrelMesh);
       collidersGF.push({ minX: 4.25, maxX: 10.25, minZ: 28.00, maxZ: 28.35 });
 
-      // First Floor Open Stairwell Safety Balustrade (z: 24.20..28.25 — leaves z: 28.25..31.75 open to walk up to Roof Tower)
+      // First Floor Open Stairwell Safety Balustrade (z: 24.20..31.75 — encloses GF->FF stair void cleanly on First Floor)
       const ffRailH = 3.35;
-      addBox(group, 10.05, 10.42, ffY, ffY + 0.5, 24.20, 28.35, MAT.ivoryWall, collidersFF, sh);
-      addBox(group, 10.02, 10.45, ffY + 0.5, ffY + 0.58, 24.18, 28.38, MAT.blackGranite, null, sh);
-      addBox(group, 10.10, 10.37, ffY + ffRailH - 0.14, ffY + ffRailH, 24.18, 28.38, MAT.teakWood, null, sh);
-      addBox(group, 10.18, 10.26, ffY + 0.58, ffY + ffRailH - 0.14, 24.25, 28.30, MAT.windowGlass, null, { cast: false, receive: false });
-      for (let z = 24.25; z <= 28.30; z += 2.0) {
+      addBox(group, 10.05, 10.42, ffY, ffY + 0.5, 24.20, 31.75, MAT.ivoryWall, collidersFF, sh);
+      addBox(group, 10.02, 10.45, ffY + 0.5, ffY + 0.58, 24.18, 31.75, MAT.blackGranite, null, sh);
+      addBox(group, 10.10, 10.37, ffY + ffRailH - 0.14, ffY + ffRailH, 24.18, 31.75, MAT.teakWood, null, sh);
+      addBox(group, 10.18, 10.26, ffY + 0.58, ffY + ffRailH - 0.14, 24.25, 31.70, MAT.windowGlass, null, { cast: false, receive: false });
+      for (let z = 24.25; z <= 31.70; z += 1.85) {
         addBox(group, 10.14, 10.32, ffY + 0.58, ffY + ffRailH - 0.14, z - 0.06, z + 0.06, MAT.walnutWood, null, sh);
       }
       addBox(group, 9.46, 10.37, ffY + ffRailH - 0.14, ffY + ffRailH, 20.66, 20.84, MAT.teakWood, null, sh);
@@ -3345,6 +3342,166 @@
       addKitchenCountersAndAppliances(group, collidersGF, gfY);
       addLivingRoomFurniture(group, collidersGF, gfY);
       addFamilySeatingFurniture(group, collidersFF, ffY);
+    }
+
+    const SPIRAL_CX = 5.65;
+    const SPIRAL_CZ = 37.60;
+    const SPIRAL_OUTER_R = 2.65;
+    const SPIRAL_INNER_R = 0.24;
+    const SPIRAL_STEPS = 20;
+    const SPIRAL_THETA_START = Math.PI * 2.0;    // East entry facing Open Terrace
+    const SPIRAL_THETA_END = -Math.PI * 0.45;    // North top meeting bridge
+    const SPIRAL_BRIDGE_X1 = 4.40;
+    const SPIRAL_BRIDGE_X2 = 6.90;
+    const SPIRAL_BRIDGE_Z1 = 29.70;
+    const SPIRAL_BRIDGE_Z2 = 35.30;
+
+    function buildSpiralStairLadder(group, ffY, upperDeckY) {
+      const spGrp = new THREE.Group();
+      const sh = { cast: true, receive: true };
+      const rise = upperDeckY - ffY;
+      const stepH = rise / SPIRAL_STEPS;
+      const steelDark = MAT.anodizedDark;
+      const steelRail = MAT.metalRail;
+
+      // 1. Bolted Steel Base Plate + Heavy Central MS Column (ffY -> upperDeckY + 3.0)
+      addBox(spGrp, SPIRAL_CX - 0.62, SPIRAL_CX + 0.62, ffY, ffY + 0.08, SPIRAL_CZ - 0.62, SPIRAL_CZ + 0.62, steelDark, collidersFF, sh);
+      const mastH = rise + 3.05;
+      const mast = new THREE.Mesh(
+        new THREE.CylinderGeometry(SPIRAL_INNER_R * FT, SPIRAL_INNER_R * FT, mastH * FT, 20),
+        steelDark
+      );
+      mast.position.set(SPIRAL_CX * FT, (ffY + mastH * 0.5) * FT, SPIRAL_CZ * FT);
+      mast.castShadow = true;
+      mast.receiveShadow = true;
+      spGrp.add(mast);
+
+      const mastCap = new THREE.Mesh(new THREE.CylinderGeometry(0.30 * FT, 0.28 * FT, 0.14 * FT, 16), MAT.brushedSteel);
+      mastCap.position.set(SPIRAL_CX * FT, (upperDeckY + 3.08) * FT, SPIRAL_CZ * FT);
+      spGrp.add(mastCap);
+
+      // Helper for helical pipe segments & balusters
+      const addTubeSeg = (p1, p2, rFt, mat) => {
+        const a = new THREE.Vector3(p1[0] * FT, p1[1] * FT, p1[2] * FT);
+        const b = new THREE.Vector3(p2[0] * FT, p2[1] * FT, p2[2] * FT);
+        const len = a.distanceTo(b);
+        if (len < 1e-4) return;
+        const cyl = new THREE.Mesh(new THREE.CylinderGeometry(rFt * FT, rFt * FT, len, 10), mat);
+        cyl.position.copy(a).add(b).multiplyScalar(0.5);
+        cyl.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), new THREE.Vector3().subVectors(b, a).normalize());
+        cyl.castShadow = true;
+        spGrp.add(cyl);
+      };
+      const addJointSphere = (pt, rFt, mat) => {
+        const sph = new THREE.Mesh(new THREE.SphereGeometry(rFt * FT, 10, 8), mat);
+        sph.position.set(pt[0] * FT, pt[1] * FT, pt[2] * FT);
+        spGrp.add(sph);
+      };
+
+      // 2. 20 Cantilevered Mild-Steel Wedge Treads + Under-Tread Bracket Arms + Continuous Helical Handrails
+      const totalSpan = SPIRAL_THETA_END - SPIRAL_THETA_START; // -2.45 * PI
+      const dTheta = totalSpan / SPIRAL_STEPS;
+      const railR = SPIRAL_OUTER_R - 0.10;
+      const railH = 3.10;
+      const midRailH = 1.65;
+      const innerRailR = 0.56;
+      const topRailPts = [];
+      const midRailPts = [];
+      const innerRailPts = [];
+
+      for (let k = 0; k < SPIRAL_STEPS; k++) {
+        const t0 = SPIRAL_THETA_START + k * dTheta;
+        const t1 = SPIRAL_THETA_START + (k + 1.14) * dTheta; // Subtle overlap so treads read solidly
+        const tMid = SPIRAL_THETA_START + (k + 0.55) * dTheta;
+        const stepY = ffY + (k + 1) * stepH;
+
+        // Wedge tread shape in local XZ (rot.x = +PI/2 maps (x, y) -> (x, z) and +extrude -> -Y)
+        const treadShape = new THREE.Shape();
+        treadShape.moveTo(Math.cos(t0) * SPIRAL_INNER_R * FT, Math.sin(t0) * SPIRAL_INNER_R * FT);
+        treadShape.lineTo(Math.cos(t0) * SPIRAL_OUTER_R * FT, Math.sin(t0) * SPIRAL_OUTER_R * FT);
+        const tMidArc = (t0 + t1) * 0.5;
+        treadShape.lineTo(Math.cos(tMidArc) * SPIRAL_OUTER_R * FT, Math.sin(tMidArc) * SPIRAL_OUTER_R * FT);
+        treadShape.lineTo(Math.cos(t1) * SPIRAL_OUTER_R * FT, Math.sin(t1) * SPIRAL_OUTER_R * FT);
+        treadShape.lineTo(Math.cos(t1) * SPIRAL_INNER_R * FT, Math.sin(t1) * SPIRAL_INNER_R * FT);
+        treadShape.closePath();
+
+        const treadGeo = new THREE.ExtrudeGeometry(treadShape, { depth: 0.09 * FT, bevelEnabled: false });
+        const treadMesh = new THREE.Mesh(treadGeo, steelDark);
+        treadMesh.rotation.x = Math.PI * 0.5;
+        treadMesh.position.set(SPIRAL_CX * FT, stepY * FT, SPIRAL_CZ * FT);
+        treadMesh.castShadow = true;
+        treadMesh.receiveShadow = true;
+        spGrp.add(treadMesh);
+
+        // Center column sleeve collar + tapered steel cantilever support arm under tread
+        const sleeve = new THREE.Mesh(new THREE.CylinderGeometry(0.30 * FT, 0.30 * FT, 0.24 * FT, 14), steelRail);
+        sleeve.position.set(SPIRAL_CX * FT, (stepY - 0.14) * FT, SPIRAL_CZ * FT);
+        spGrp.add(sleeve);
+
+        const armEnd = [
+          SPIRAL_CX + Math.cos(tMid) * (SPIRAL_OUTER_R - 0.35),
+          stepY - 0.14,
+          SPIRAL_CZ + Math.sin(tMid) * (SPIRAL_OUTER_R - 0.35)
+        ];
+        addTubeSeg([SPIRAL_CX, stepY - 0.20, SPIRAL_CZ], armEnd, 0.055, steelDark);
+
+        // Outer baluster post rising from step outer edge
+        const bx = SPIRAL_CX + Math.cos(tMid) * railR;
+        const bz = SPIRAL_CZ + Math.sin(tMid) * railR;
+        addTubeSeg([bx, stepY - 0.05, bz], [bx, stepY + railH, bz], 0.036, steelRail);
+        topRailPts.push([bx, stepY + railH, bz]);
+        midRailPts.push([bx, stepY + midRailH, bz]);
+
+        const ix = SPIRAL_CX + Math.cos(tMid) * innerRailR;
+        const iz = SPIRAL_CZ + Math.sin(tMid) * innerRailR;
+        innerRailPts.push([ix, stepY + 2.85, iz]);
+      }
+
+      // Connect helical outer top rail, outer mid rail, and inner mast grip rail
+      for (let k = 0; k < topRailPts.length - 1; k++) {
+        addTubeSeg(topRailPts[k], topRailPts[k + 1], 0.052, steelRail);
+        addJointSphere(topRailPts[k + 1], 0.054, steelRail);
+        addTubeSeg(midRailPts[k], midRailPts[k + 1], 0.030, steelRail);
+        addTubeSeg(innerRailPts[k], innerRailPts[k + 1], 0.035, MAT.brushedSteel);
+      }
+      addJointSphere(topRailPts[0], 0.065, MAT.brushedSteel);
+
+      // 3. Elevated Steel Access Sky-Bridge over FF South Roof Eave -> 2nd Floor Upper Terrace
+      addBox(spGrp, SPIRAL_BRIDGE_X1, SPIRAL_BRIDGE_X1 + 0.16, upperDeckY - 0.32, upperDeckY, SPIRAL_BRIDGE_Z1, SPIRAL_BRIDGE_Z2, steelDark, null, sh);
+      addBox(spGrp, SPIRAL_BRIDGE_X2 - 0.16, SPIRAL_BRIDGE_X2, upperDeckY - 0.32, upperDeckY, SPIRAL_BRIDGE_Z1, SPIRAL_BRIDGE_Z2, steelDark, null, sh);
+      addBox(spGrp, SPIRAL_BRIDGE_X1 + 0.14, SPIRAL_BRIDGE_X2 - 0.14, upperDeckY - 0.09, upperDeckY, SPIRAL_BRIDGE_Z1, SPIRAL_BRIDGE_Z2, steelDark, null, sh);
+
+      // Diagonal mild-steel knee-brace support struts from spiral mast up to bridge underside
+      for (const sx of [SPIRAL_BRIDGE_X1 + 0.08, SPIRAL_BRIDGE_X2 - 0.08]) {
+        addTubeSeg([SPIRAL_CX, upperDeckY - 2.65, SPIRAL_CZ], [sx, upperDeckY - 0.24, 33.4], 0.075, steelDark);
+      }
+
+      // Bridge 3-bar sleek metal guardrails (matching Upper Roof Terrace railing at height 2.65 ft)
+      const brRailH = 2.65;
+      for (const rx of [SPIRAL_BRIDGE_X1 + 0.06, SPIRAL_BRIDGE_X2 - 0.06]) {
+        addBox(spGrp, rx - 0.04, rx + 0.04, upperDeckY, upperDeckY + 0.25, SPIRAL_BRIDGE_Z1, SPIRAL_BRIDGE_Z2, steelDark, null, sh);
+        addTubeSeg([rx, upperDeckY + brRailH, SPIRAL_BRIDGE_Z1], [rx, upperDeckY + brRailH, SPIRAL_BRIDGE_Z2], 0.052, steelRail);
+        for (const frac of [0.40, 0.70]) {
+          const ry = upperDeckY + 0.25 + (brRailH - 0.25) * frac;
+          addTubeSeg([rx, ry, SPIRAL_BRIDGE_Z1], [rx, ry, SPIRAL_BRIDGE_Z2], 0.030, steelRail);
+        }
+        for (const rz of [SPIRAL_BRIDGE_Z1 + 0.1, (SPIRAL_BRIDGE_Z1 + SPIRAL_BRIDGE_Z2) * 0.5, SPIRAL_BRIDGE_Z2 - 0.1]) {
+          addTubeSeg([rx, upperDeckY, rz], [rx, upperDeckY + brRailH, rz], 0.045, steelRail);
+        }
+      }
+      // Tie spiral outer handrail smoothly into Bridge East handrail + close West rear return onto center mast
+      const lastTop = topRailPts[topRailPts.length - 1];
+      addTubeSeg(lastTop, [SPIRAL_BRIDGE_X2 - 0.06, upperDeckY + brRailH, SPIRAL_BRIDGE_Z2 - 0.1], 0.052, steelRail);
+      addTubeSeg([SPIRAL_BRIDGE_X1 + 0.06, upperDeckY + brRailH, SPIRAL_BRIDGE_Z2 - 0.1], [SPIRAL_CX, upperDeckY + brRailH, SPIRAL_CZ], 0.052, steelRail);
+
+      // First Floor Open Terrace safety colliders around spiral drum (leaving East entry X > 6.8, Z: 36.2..39.0 open!)
+      collidersFF.push(
+        { minX: SPIRAL_CX - SPIRAL_OUTER_R - 0.1, maxX: SPIRAL_CX + 0.9, minZ: SPIRAL_CZ - SPIRAL_OUTER_R - 0.1, maxZ: SPIRAL_CZ + SPIRAL_OUTER_R + 0.1 },
+        { minX: SPIRAL_CX + 0.9, maxX: SPIRAL_CX + SPIRAL_OUTER_R + 0.1, minZ: SPIRAL_CZ - SPIRAL_OUTER_R - 0.1, maxZ: SPIRAL_CZ - 1.45 },
+        { minX: SPIRAL_CX + 0.9, maxX: SPIRAL_CX + SPIRAL_OUTER_R + 0.1, minZ: SPIRAL_CZ + 1.45, maxZ: SPIRAL_CZ + SPIRAL_OUTER_R + 0.1 }
+      );
+
+      group.add(spGrp);
     }
 
     // =========================================================================
@@ -4276,8 +4433,11 @@
       addSquareLamp(houseGroup, 12.375, 23.5, ffY + H - 0.48);
       addSquareLamp(houseGroup, 12.375, 29.0, ffY + H - 0.48);
 
-      // Warm shaft lighting inside Staircase Tower
-      addRoomLight(houseGroup, 5.5, 26.25, ffY + H - 1.2, 0.95, 28);
+      // Clean First Floor Stairwell Ceiling + Recessed Lamps (Staircase Tower removed)
+      addBox(houseGroup, 0.75, 10.25, ffY + H - 0.42, ffY + H, 20.75, 31.75, MAT.ceilingDrop, null, { cast: false, receive: true });
+      addSquareLamp(houseGroup, 5.5, 23.5, ffY + H - 0.42);
+      addSquareLamp(houseGroup, 5.5, 29.0, ffY + H - 0.42);
+      addRoomLight(houseGroup, 5.5, 26.25, ffY + H - 1.2, 1.05, 26);
 
       const ffLobC = addFalseCeiling(houseGroup, 9.458, 18.458, 15.25, 20.75, ffY, H, 0.9);
       addSquareLamp(houseGroup, 11.7, 17.75, ffLobC.trayY);
@@ -4315,32 +4475,31 @@
       addSplitAC(houseGroup, 23.0, 20.25, ffY, H, 'N');
       addRoomLight(houseGroup, 22.9, 17.5, ffOffLoungeC.trayY - 0.8, 1.15, 22);
 
-      // Structural Slab above FF (27'-8" x 32'-6" footprint)
+      // Continuous Structural Slab above FF (Full 27'-8" x 32'-6" footprint — Stair Tower removed)
       const roofLandingY = roofY + SLAB_THICK;
       const upperDeckY = getRoofLandingY();
-      addBox(houseGroup, -0.25, PLAN_W + 0.25, roofY, roofLandingY - 0.05, -0.25, 20.75, MAT.exteriorWall, null, sh);
-      addBox(houseGroup, -0.25, 0.75, roofY, roofLandingY - 0.05, 20.75, 31.75, MAT.exteriorWall, null, sh);
-      addBox(houseGroup, 10.25, PLAN_W + 0.25, roofY, roofLandingY - 0.05, 20.75, 32.75, MAT.exteriorWall, null, sh);
+      addBox(houseGroup, -0.25, PLAN_W + 0.25, roofY, roofLandingY - 0.05, -0.25, 32.75, MAT.exteriorWall, null, sh);
 
-      // Truncated Dark-Brown Shingled Hip Roof over FF (27'-8" x 32'-6", clipped cleanly beside Staircase Tower)
+      // Continuous 4-Sided Dark-Brown Shingled Hip Roof over FF (extending on all 4 sides cleanly)
       const fx1 = -2.2, fx2 = PLAN_W + 2.2;
       const fz1 = -2.2, fz2 = 34.70;
       const ix1 = 2.8, ix2 = PLAN_W - 2.8;
       const iz1 = 2.8, iz2 = 29.70;
       const ffEaveY = roofY - 0.15;
       addSlopedRoofPanel(houseGroup, [fx2, ffEaveY, fz1], [fx1, ffEaveY, fz1], [ix1, upperDeckY, iz1], [ix2, upperDeckY, iz1], 0.20, MAT.roofTile, MAT.exteriorWall, 4.0);
-      addSlopedRoofPanel(houseGroup, [fx1, ffEaveY, fz1], [fx1, ffEaveY, 20.75], [ix1, upperDeckY, 20.75], [ix1, upperDeckY, iz1], 0.20, MAT.roofTile, MAT.exteriorWall, 4.0);
+      addSlopedRoofPanel(houseGroup, [fx1, ffEaveY, fz1], [fx1, ffEaveY, fz2], [ix1, upperDeckY, iz2], [ix1, upperDeckY, iz1], 0.20, MAT.roofTile, MAT.exteriorWall, 4.0);
       addSlopedRoofPanel(houseGroup, [fx2, ffEaveY, fz2], [fx2, ffEaveY, fz1], [ix2, upperDeckY, iz1], [ix2, upperDeckY, iz2], 0.20, MAT.roofTile, MAT.exteriorWall, 4.0);
-      addSlopedRoofPanel(houseGroup, [10.25, ffEaveY, fz2], [fx2, ffEaveY, fz2], [ix2, upperDeckY, iz2], [10.25, upperDeckY, iz2], 0.20, MAT.roofTile, MAT.exteriorWall, 4.0);
+      addSlopedRoofPanel(houseGroup, [fx1, ffEaveY, fz2], [fx2, ffEaveY, fz2], [ix2, upperDeckY, iz2], [ix1, upperDeckY, iz2], 0.20, MAT.roofTile, MAT.exteriorWall, 4.0);
 
-      // White fascia trim + warm recessed soffit pot-lights under FF Roof Eaves
-      addBox(houseGroup, 10.25, fx2 + 0.04, ffEaveY - 0.14, ffEaveY + 0.22, fz2 - 0.12, fz2 + 0.04, MAT.ivoryFlat, null, sh);
+      // Continuous White fascia trim + warm recessed soffit pot-lights under all 4 FF Roof Eaves
+      addBox(houseGroup, fx1 - 0.04, fx2 + 0.04, ffEaveY - 0.14, ffEaveY + 0.22, fz2 - 0.12, fz2 + 0.04, MAT.ivoryFlat, null, sh);
       addBox(houseGroup, fx2 - 0.12, fx2 + 0.04, ffEaveY - 0.14, ffEaveY + 0.22, fz1 - 0.04, fz2 + 0.04, MAT.ivoryFlat, null, sh);
       addBox(houseGroup, fx1 - 0.04, fx2 + 0.04, ffEaveY - 0.14, ffEaveY + 0.22, fz1 - 0.04, fz1 + 0.12, MAT.ivoryFlat, null, sh);
-      addBox(houseGroup, fx1 - 0.04, fx1 + 0.12, ffEaveY - 0.14, ffEaveY + 0.22, fz1 - 0.04, 20.78, MAT.ivoryFlat, null, sh);
+      addBox(houseGroup, fx1 - 0.04, fx1 + 0.12, ffEaveY - 0.14, ffEaveY + 0.22, fz1 - 0.04, fz2 + 0.04, MAT.ivoryFlat, null, sh);
 
-      [12.8, 17.5, 22.2, 26.8].forEach((sx) => addSoffitLight(houseGroup, sx, 33.4, ffEaveY));
+      [2.2, 8.8, 12.8, 17.5, 22.2, 26.8].forEach((sx) => addSoffitLight(houseGroup, sx, 33.4, ffEaveY));
       [2.5, 9.5, 16.5, 23.5, 30.5].forEach((sz) => addSoffitLight(houseGroup, 28.6, sz, ffEaveY));
+      [2.5, 9.5, 16.5, 23.5, 30.5].forEach((sz) => addSoffitLight(houseGroup, -0.9, sz, ffEaveY));
 
       const addHipCap = (x1, y1, z1, x2, y2, z2) => {
         const pA = new THREE.Vector3(x1 * FT, (y1 + 0.22) * FT, z1 * FT);
@@ -4355,109 +4514,27 @@
       addHipCap(fx1, ffEaveY, fz1, ix1, upperDeckY, iz1);
       addHipCap(fx2, ffEaveY, fz1, ix2, upperDeckY, iz1);
       addHipCap(fx2, ffEaveY, fz2, ix2, upperDeckY, iz2);
+      addHipCap(fx1, ffEaveY, fz2, ix1, upperDeckY, iz2);
 
-      // Upper Flat Roof Terrace Structural Slab & Matte Outdoor Tile Surface (at upperDeckY)
-      addBox(houseGroup, ix1, ix2, roofLandingY - 0.05, upperDeckY - 0.05, iz1, 20.75, MAT.exteriorWall, null, sh);
-      addBox(houseGroup, 10.25, ix2, roofLandingY - 0.05, upperDeckY - 0.05, 20.75, iz2, MAT.exteriorWall, null, sh);
-      addFloorSlab(houseGroup, ix1, ix2, iz1, 20.75, upperDeckY, 0.05, 'outdoor');
-      addFloorSlab(houseGroup, 10.25, ix2, 20.75, iz2, upperDeckY, 0.05, 'outdoor');
+      // Expanded Full Rectangular Upper Flat Roof Terrace Structural Slab & Outdoor Tile Surface (at upperDeckY)
+      addBox(houseGroup, ix1, ix2, roofLandingY - 0.05, upperDeckY - 0.05, iz1, iz2, MAT.exteriorWall, null, sh);
+      addFloorSlab(houseGroup, ix1, ix2, iz1, iz2, upperDeckY, 0.05, 'outdoor');
 
-      // Sleek Horizontal 3-Bar Metal Pipe Railing around Upper Flat Roof Terrace
+      // Sleek Horizontal 3-Bar Metal Pipe Railing around Full Upper Roof Terrace (with opening for Spiral Stair Bridge X: 4.35..6.95)
       addSleekMetalRailing('X', iz1 + 0.05, ix1 + 0.05, ix2 - 0.05, upperDeckY, 2.65, collidersROOF, 0.25);
-      addSleekMetalRailing('Z', ix1 + 0.05, iz1 + 0.05, 20.75, upperDeckY, 2.65, collidersROOF, 0.25);
-      addSleekMetalRailing('X', 20.75, ix1 + 0.05, 10.25, upperDeckY, 2.65, collidersROOF, 0.25);
+      addSleekMetalRailing('Z', ix1 + 0.05, iz1 + 0.05, iz2 - 0.05, upperDeckY, 2.65, collidersROOF, 0.25);
       addSleekMetalRailing('Z', ix2 - 0.05, iz1 + 0.05, iz2 - 0.05, upperDeckY, 2.65, collidersROOF, 0.25);
-      addSleekMetalRailing('X', iz2 - 0.05, 10.25, ix2 - 0.05, upperDeckY, 2.65, collidersROOF, 0.25);
+      addSleekMetalRailing('X', iz2 - 0.05, ix1 + 0.05, SPIRAL_BRIDGE_X1, upperDeckY, 2.65, collidersROOF, 0.25);
+      addSleekMetalRailing('X', iz2 - 0.05, SPIRAL_BRIDGE_X2, ix2 - 0.05, upperDeckY, 2.65, collidersROOF, 0.25);
 
-      // Overhead Blue Water Tank neatly tucked behind Staircase Tower in Rear-NW corner of Upper Roof Deck
-      for (const sz of [5.1, 7.1]) {
-        addBox(houseGroup, 11.4, 14.0, upperDeckY, upperDeckY + 0.40, sz - 0.22, sz + 0.22, MAT.exteriorWall, null, sh);
-      }
-      const tankCyl = new THREE.Mesh(new THREE.CylinderGeometry(1.40 * FT, 1.40 * FT, 3.40 * FT, 24), MAT.waterTankBlue);
-      tankCyl.position.set(12.70 * FT, (upperDeckY + 2.10) * FT, 6.10 * FT);
-      tankCyl.castShadow = true;
-      houseGroup.add(tankCyl);
-      const tankLid = new THREE.Mesh(new THREE.CylinderGeometry(0.72 * FT, 0.72 * FT, 0.22 * FT, 18), MAT.anodizedDark);
-      tankLid.position.set(12.70 * FT, (upperDeckY + 3.85) * FT, 6.10 * FT);
-      houseGroup.add(tankLid);
-      collidersROOF.push({ minX: 11.1, maxX: 14.3, minZ: 4.5, maxZ: 7.7 });
+      // Keep subtle FF South Wall stacked-stone pier accent up to roof eave (no upper tower above roof!)
+      addBox(houseGroup, 7.60, 10.28, ffY, ffEaveY, 32.48, 32.64, MAT.stoneCladding, null, { cast: true, receive: true, worldTileSpan: 4.0 });
+      addWallSconce(houseGroup, 8.95, ffY + 5.8, 32.64, 'S');
 
       // -----------------------------------------------------------------------
-      // H2. STAIRCASE TOWER UPPER LEVEL (3 Vertical Slits + Stacked Stone + Brown Roof Door + Tower Hip Roof)
+      // H2. SPIRAL STEEL STAIR-LADDER (1st Floor Open Terrace -> 2nd Floor Upper Terrace)
       // -----------------------------------------------------------------------
-      const towerH = (upperDeckY + 7.60) - roofY;
-      const towerTopY = roofY + towerH;
-      // Tower North & West smooth stucco walls
-      addWallWithOpenings(houseGroup, null, {
-        axis: 'X', start: 0, end: 10.25, wMin: 20.75, wMax: 21.45, floorY: roofY, height: towerH,
-        skirtingSides: [], material: MAT.exteriorWall
-      });
-      addWallWithOpenings(houseGroup, null, {
-        axis: 'Z', start: 21.45, end: 31.75, wMin: 0, wMax: 0.75, floorY: roofY, height: towerH,
-        skirtingSides: [], material: MAT.exteriorWall
-      });
-      // Tower East Wall (with Brown Teak Roof-Access Door opening onto Upper Flat Roof Deck!)
-      addWallWithOpenings(houseGroup, null, {
-        axis: 'Z', start: 20.75, end: 31.75, wMin: 9.55, wMax: 10.25, floorY: roofY, height: towerH,
-        skirtingSides: [], material: MAT.exteriorWall,
-        openings: [
-          { start: 21.10, end: 24.00, sill: (upperDeckY - roofY), top: (upperDeckY - roofY) + 6.60, type: 'door', swingSide: 1, hingeAtEnd: false }
-        ]
-      });
-      // Tower East wall colliders on Roof Deck (skip doorway z: 21.10..24.00)
-      collidersROOF.push({ minX: 9.55, maxX: 10.30, minZ: 24.00, maxZ: 32.50 });
-
-      // Tower South Wall (3 tall vertical slit windows on Left + Stacked Stone Cladding on Right!)
-      const slitSill = (upperDeckY - roofY) - 1.50;
-      const slitTop = towerH - 1.15;
-      addWallWithOpenings(houseGroup, null, {
-        axis: 'X', start: 0, end: 10.25, wMin: 31.75, wMax: 32.50, floorY: roofY, height: towerH,
-        skirtingSides: [], material: MAT.exteriorWall,
-        openings: [
-          { start: 1.35, end: 2.15, sill: slitSill, top: slitTop, type: 'window', extSide: 0, cols: 1, rows: 1 },
-          { start: 2.75, end: 3.55, sill: slitSill, top: slitTop, type: 'window', extSide: 0, cols: 1, rows: 1 },
-          { start: 4.15, end: 4.95, sill: slitSill, top: slitTop, type: 'window', extSide: 0, cols: 1, rows: 1 }
-        ]
-      });
-      // Iconic Stacked-Stone Cladding Panel on Right Half of Tower South Face (x: 5.45..10.28, ffY to towerTopY)
-      addBox(houseGroup, 5.45, 10.28, ffY, towerTopY, 32.48, 32.64, MAT.stoneCladding, null, { cast: true, receive: true, worldTileSpan: 4.0 });
-      // Two glowing exterior sconces on the Tower South stone face right above FF roof eave
-      addWallSconce(houseGroup, 8.65, ffEaveY + 1.55, 32.64, 'S');
-      addWallSconce(houseGroup, 9.75, ffEaveY + 1.55, 32.64, 'S');
-
-      // Tower Interior Ceiling Light
-      addSquareLamp(houseGroup, 6.2, 26.25, towerTopY - 0.15);
-      addRoomLight(houseGroup, 6.2, 25.0, towerTopY - 0.8, 1.15, 22);
-
-      // Tower Own 4-Sided Dark-Brown Shingled Hip Roof + White Fascia + Soffit Downlights
-      const trx1 = -1.55, trx2 = 11.80;
-      const trz1 = 19.20, trz2 = 34.05;
-      const tEaveY = towerTopY - 0.12;
-      const tHalfX = (trx2 - trx1) * 0.5;
-      const tRidgeX = (trx1 + trx2) * 0.5;
-      const tRidgeZ1 = trz1 + tHalfX;
-      const tRidgeZ2 = trz2 - tHalfX;
-      const tRidgeY = tEaveY + 2.45;
-      addSlopedRoofPanel(houseGroup, [trx1, tEaveY, trz1], [trx1, tEaveY, trz2], [tRidgeX, tRidgeY, tRidgeZ2], [tRidgeX, tRidgeY, tRidgeZ1], 0.20, MAT.roofTile, MAT.exteriorWall, 3.2);
-      addSlopedRoofPanel(houseGroup, [trx2, tEaveY, trz2], [trx2, tEaveY, trz1], [tRidgeX, tRidgeY, tRidgeZ1], [tRidgeX, tRidgeY, tRidgeZ2], 0.20, MAT.roofTile, MAT.exteriorWall, 3.2);
-      addSlopedRoofPanel(houseGroup, [trx2, tEaveY, trz1], [trx1, tEaveY, trz1], [tRidgeX, tRidgeY, tRidgeZ1], [tRidgeX, tRidgeY, tRidgeZ1], 0.20, MAT.roofTile, MAT.exteriorWall, 3.2);
-      addSlopedRoofPanel(houseGroup, [trx1, tEaveY, trz2], [trx2, tEaveY, trz2], [tRidgeX, tRidgeY, tRidgeZ2], [tRidgeX, tRidgeY, tRidgeZ2], 0.20, MAT.roofTile, MAT.exteriorWall, 3.2);
-
-      const tRidge = new THREE.Mesh(new THREE.BoxGeometry(0.36 * FT, 0.22 * FT, (tRidgeZ2 - tRidgeZ1 + 0.40) * FT), MAT.roofRidge);
-      tRidge.position.set(tRidgeX * FT, (tRidgeY + 0.18) * FT, ((tRidgeZ1 + tRidgeZ2) * 0.5) * FT);
-      tRidge.castShadow = true;
-      houseGroup.add(tRidge);
-      addHipCap(trx1, tEaveY, trz1, tRidgeX, tRidgeY, tRidgeZ1);
-      addHipCap(trx2, tEaveY, trz1, tRidgeX, tRidgeY, tRidgeZ1);
-      addHipCap(trx1, tEaveY, trz2, tRidgeX, tRidgeY, tRidgeZ2);
-      addHipCap(trx2, tEaveY, trz2, tRidgeX, tRidgeY, tRidgeZ2);
-      // White fascia trim & recessed soffit lights under Tower eaves
-      addBox(houseGroup, trx1 - 0.04, trx2 + 0.04, tEaveY - 0.12, tEaveY + 0.20, trz2 - 0.12, trz2 + 0.04, MAT.ivoryFlat, null, sh);
-      addBox(houseGroup, trx2 - 0.12, trx2 + 0.04, tEaveY - 0.12, tEaveY + 0.20, trz1 - 0.04, trz2 + 0.04, MAT.ivoryFlat, null, sh);
-      addBox(houseGroup, trx1 - 0.04, trx2 + 0.04, tEaveY - 0.12, tEaveY + 0.20, trz1 - 0.04, trz1 + 0.12, MAT.ivoryFlat, null, sh);
-      addBox(houseGroup, trx1 - 0.04, trx1 + 0.12, tEaveY - 0.12, tEaveY + 0.20, trz1 - 0.04, trz2 + 0.04, MAT.ivoryFlat, null, sh);
-      [1.8, 8.4].forEach((tx) => addSoffitLight(houseGroup, tx, 33.2, tEaveY));
-      [22.5, 29.8].forEach((tz) => addSoffitLight(houseGroup, 11.0, tz, tEaveY));
+      buildSpiralStairLadder(houseGroup, ffY, upperDeckY);
 
       // -----------------------------------------------------------------------
       // I. FURNITURE, APPLIANCES, BATHROOM FIXTURES & ACCURATE ELECTRICAL SWITCHES
@@ -4586,6 +4663,7 @@
       floorY: getGFY(),
       mode: 'GF',        // 'GF' | 'STAIRS' | 'FF' | 'STAIRS_UP' | 'ROOF'
       currentFloor: 0,
+      spiralTheta: SPIRAL_THETA_START,
       yaw: 0.65,
       pitch: -0.04,
       walkPhase: 0
@@ -4664,7 +4742,7 @@
       let nx = player.x + dx;
       let nz = player.z + dz;
 
-      // Seamless entry/exit between GF, GF->FF Stairs, FF, FF->Upper Roof Stairs & Upper Roof Terrace
+      // Seamless entry/exit between GF, GF->FF Stairs, FF, Exterior Spiral Stair-Ladder & Upper Roof Terrace
       if (player.mode === 'GF') {
         if (nx < 10.25 && player.x >= 9.75 && nz >= 28.35 && nz <= 31.65) {
           player.mode = 'STAIRS';
@@ -4672,12 +4750,20 @@
       } else if (player.mode === 'FF') {
         if (nx < 10.25 && player.x >= 9.75 && nz >= 20.85 && nz <= 24.15) {
           player.mode = 'STAIRS';
-        } else if (nx < 10.25 && player.x >= 9.75 && nz >= 28.35 && nz <= 31.65) {
+        } else if (
+          player.z > 32.5 &&
+          nx < SPIRAL_CX + SPIRAL_OUTER_R + 0.25 &&
+          nx > SPIRAL_CX + 0.85 &&
+          nz >= SPIRAL_CZ - 1.45 &&
+          nz <= SPIRAL_CZ + 1.45
+        ) {
           player.mode = 'STAIRS_UP';
+          player.spiralTheta = SPIRAL_THETA_START + Math.atan2(nz - SPIRAL_CZ, nx - SPIRAL_CX);
         }
       } else if (player.mode === 'ROOF') {
-        if (nx < 10.25 && player.x >= 9.75 && nz >= 20.85 && nz <= 24.15) {
+        if (nz > SPIRAL_BRIDGE_Z1 - 0.10 && player.z <= SPIRAL_BRIDGE_Z1 + 0.15 && nx >= SPIRAL_BRIDGE_X1 && nx <= SPIRAL_BRIDGE_X2) {
           player.mode = 'STAIRS_UP';
+          player.spiralTheta = SPIRAL_THETA_END;
         }
       } else if (player.mode === 'STAIRS') {
         if (nx > 10.30 && nz >= 28.25 && nz <= 31.75) {
@@ -4692,20 +4778,55 @@
           updateFloorButtons();
         }
       } else if (player.mode === 'STAIRS_UP') {
-        if (nx > 10.30 && nz >= 28.25 && nz <= 31.75) {
+        const ffY = getFFY();
+        const roofY = getRoofLandingY();
+        if (player.spiralTheta <= SPIRAL_THETA_END + 0.25 && nz <= SPIRAL_BRIDGE_Z2 + 0.65 && nx >= SPIRAL_BRIDGE_X1 && nx <= SPIRAL_BRIDGE_X2) {
+          // Elevated Steel Bridge over FF roof eave onto 2nd Floor Upper Terrace
+          nx = Math.max(SPIRAL_BRIDGE_X1 + 0.35, Math.min(SPIRAL_BRIDGE_X2 - 0.35, nx));
+          player.x = nx; player.z = nz;
+          player.floorY = roofY;
+          if (nz < SPIRAL_BRIDGE_Z1 - 0.15) {
+            player.mode = 'ROOF';
+            player.currentFloor = 2;
+            updateFloorButtons();
+          } else if (nz > SPIRAL_BRIDGE_Z2) {
+            player.spiralTheta = SPIRAL_THETA_END;
+          }
+          return;
+        }
+        const curA = Math.atan2(player.z - SPIRAL_CZ, player.x - SPIRAL_CX);
+        const newA = Math.atan2(nz - SPIRAL_CZ, nx - SPIRAL_CX);
+        let dA = newA - curA;
+        if (dA > Math.PI) dA -= Math.PI * 2;
+        if (dA < -Math.PI) dA += Math.PI * 2;
+        player.spiralTheta = Math.max(SPIRAL_THETA_END, Math.min(SPIRAL_THETA_START + 0.18, player.spiralTheta + dA));
+
+        const r = Math.hypot(nx - SPIRAL_CX, nz - SPIRAL_CZ);
+        if (player.spiralTheta > SPIRAL_THETA_START - 0.15 && r > SPIRAL_OUTER_R + 0.20) {
+          player.x = nx; player.z = nz;
           player.mode = 'FF';
           player.currentFloor = 1;
-          player.floorY = getFFY();
+          player.floorY = ffY;
           updateFloorButtons();
-        } else if (nx > 10.30 && nz >= 20.75 && nz <= 24.25) {
-          player.mode = 'ROOF';
-          player.currentFloor = 2;
-          player.floorY = getRoofLandingY();
+          return;
+        }
+        const clampedR = Math.max(SPIRAL_INNER_R + 0.55, Math.min(SPIRAL_OUTER_R - 0.30, r));
+        if (r > 1e-4) {
+          nx = SPIRAL_CX + ((nx - SPIRAL_CX) / r) * clampedR;
+          nz = SPIRAL_CZ + ((nz - SPIRAL_CZ) / r) * clampedR;
+        }
+        player.x = nx; player.z = nz;
+        const prog = Math.max(0, Math.min(1, (SPIRAL_THETA_START - player.spiralTheta) / (SPIRAL_THETA_START - SPIRAL_THETA_END)));
+        player.floorY = ffY + prog * (roofY - ffY);
+        const fl = prog >= 0.55 ? 2 : 1;
+        if (fl !== player.currentFloor) {
+          player.currentFloor = fl;
           updateFloorButtons();
         }
+        return;
       }
 
-      if (player.mode === 'STAIRS' || player.mode === 'STAIRS_UP') {
+      if (player.mode === 'STAIRS') {
         const stairBounds = [
           { minX: 0.0, maxX: 0.75, minZ: 20.0, maxZ: 32.5 },
           { minX: 0.0, maxX: 10.5, minZ: 20.0, maxZ: 20.75 },
@@ -4719,13 +4840,8 @@
           }
         }
         player.x = nx; player.z = nz;
-        const isUp = player.mode === 'STAIRS_UP';
-        const baseY = isUp ? getFFY() : getGFY();
-        const totalRise = isUp ? (getRoofLandingY() - getFFY()) : getFloorToFloor();
-        player.floorY = getStairElevation(nx, nz, baseY, totalRise);
-
-        const midY = baseY + totalRise * 0.5;
-        const fl = isUp ? (player.floorY >= midY ? 2 : 1) : (player.floorY >= midY ? 1 : 0);
+        player.floorY = getStairElevation(nx, nz, getGFY(), getFloorToFloor());
+        const fl = player.floorY >= getFloorToFloor() * 0.5 ? 1 : 0;
         if (fl !== player.currentFloor) {
           player.currentFloor = fl;
           updateFloorButtons();
@@ -4779,10 +4895,10 @@
       }
       if (player.mode === 'STAIRS_UP') {
         const pct = Math.round(((player.floorY - getFFY()) / (getRoofLandingY() - getFFY())) * 100);
-        return `Staircase Tower (to Roof Terrace) • ${pct}% Elevation`;
+        return `Spiral Steel Stair-Ladder (to 2nd Floor Terrace) • ${pct}%`;
       }
       if (player.mode === 'ROOF') {
-        return `Upper Flat Roof Terrace • Architectural Railing`;
+        return `2nd Floor Upper Terrace • Full 4-Sided Hip Roof`;
       }
       const fl = player.currentFloor === 1 ? 'FF' : 'GF';
       if (z < 15.0) {
@@ -4962,8 +5078,26 @@
         lbl('VER.', 24.2, 42.5, 6.8, '#94a3b8');
       } else {
         box(0.75, 32.5, 19.25, 13.75, '#0c2740', '#38bdf8');
-        lbl('OPEN TERRACE', 10.4, 38.8, 8.0, '#7dd3fc');
-        lbl("20'9\"×14'6\"", 10.4, 40.7, 6.8, '#bae6fd');
+        // Spiral Steel Stair-Ladder icon on left side of 1st Floor Open Terrace
+        ctx.fillStyle = '#1e293b';
+        ctx.strokeStyle = '#38bdf8';
+        ctx.lineWidth = 1;
+        ctx.fillRect(SPIRAL_BRIDGE_X1 * MAP_SCALE, SPIRAL_BRIDGE_Z1 * MAP_SCALE, (SPIRAL_BRIDGE_X2 - SPIRAL_BRIDGE_X1) * MAP_SCALE, (SPIRAL_BRIDGE_Z2 - SPIRAL_BRIDGE_Z1) * MAP_SCALE);
+        ctx.strokeRect(SPIRAL_BRIDGE_X1 * MAP_SCALE, SPIRAL_BRIDGE_Z1 * MAP_SCALE, (SPIRAL_BRIDGE_X2 - SPIRAL_BRIDGE_X1) * MAP_SCALE, (SPIRAL_BRIDGE_Z2 - SPIRAL_BRIDGE_Z1) * MAP_SCALE);
+        ctx.beginPath();
+        ctx.arc(SPIRAL_CX * MAP_SCALE, SPIRAL_CZ * MAP_SCALE, SPIRAL_OUTER_R * MAP_SCALE, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        for (let a = 0; a < 10; a++) {
+          const ang = (a / 10) * Math.PI * 2;
+          ctx.beginPath();
+          ctx.moveTo(SPIRAL_CX * MAP_SCALE, SPIRAL_CZ * MAP_SCALE);
+          ctx.lineTo((SPIRAL_CX + Math.cos(ang) * SPIRAL_OUTER_R) * MAP_SCALE, (SPIRAL_CZ + Math.sin(ang) * SPIRAL_OUTER_R) * MAP_SCALE);
+          ctx.stroke();
+        }
+        lbl('SPIRAL', SPIRAL_CX, SPIRAL_CZ, 5.2, '#fbbf24');
+        lbl('OPEN TERRACE', 13.8, 39.2, 7.8, '#7dd3fc');
+        lbl("20'9\"×14'6\"", 13.8, 41.0, 6.6, '#bae6fd');
 
         ctx.strokeStyle = '#334155';
         ctx.setLineDash([3, 3]);
@@ -5306,7 +5440,7 @@
     btnRoof.addEventListener('click', () => {
       if (player.mode === 'ROOF' && viewMode === 'walkthrough') return;
       teleportTo(ROOM_PRESETS.roof_floor);
-      showToast('Upper Roof Terrace — Stair Tower & Railing');
+      showToast('2nd Floor Upper Terrace — Spiral Stair & Railing');
     });
 
     // Lighting Ambience Switcher Buttons
@@ -5381,7 +5515,10 @@
       if (player.mode === 'ROOF') player.floorY = getRoofLandingY();
       else if (player.mode === 'FF') player.floorY = getFFY();
       else if (player.mode === 'STAIRS') player.floorY = getStairElevation(player.x, player.z, getGFY());
-      else if (player.mode === 'STAIRS_UP') player.floorY = getStairElevation(player.x, player.z, getFFY(), getRoofLandingY() - getFFY());
+      else if (player.mode === 'STAIRS_UP') {
+        const prog = Math.max(0, Math.min(1, (SPIRAL_THETA_START - player.spiralTheta) / (SPIRAL_THETA_START - SPIRAL_THETA_END)));
+        player.floorY = player.z <= SPIRAL_BRIDGE_Z2 ? getRoofLandingY() : (getFFY() + prog * (getRoofLandingY() - getFFY()));
+      }
       else player.floorY = getGFY();
       if (viewMode === 'orbit') syncOrbitCamera();
       else syncCameraToPlayer(0);
