@@ -601,7 +601,7 @@
     sunLight.shadow.mapSize.height = 2048;
     sunLight.shadow.bias = -0.0005;
     sunLight.shadow.normalBias = 0.025;
-    const shadowExtent = 34 * FT;
+    const shadowExtent = 42 * FT;
     sunLight.shadow.camera.left = -shadowExtent;
     sunLight.shadow.camera.right = shadowExtent;
     sunLight.shadow.camera.top = shadowExtent;
@@ -1668,11 +1668,11 @@
       addShadeTree(-8, 43, 0.92, true);   // Red-flowering Gulmohar tree left of verandah
       addPalmTree(-12, 54, 11);           // Compact palm on front-left lawn
       addShadeTree(-10, 14, 1.55, false); // Tall canopy shade tree behind left side
-      addShadeTree(36, 12, 1.35, false);  // Tall shade tree on East side
+      addShadeTree(45, 5, 1.30, false);   // Tall shade tree outside East compound behind tower
       addShadeTree(10, -18, 1.15, false);
       addShadeTree(36, -8, 1.10, false);
       addShadeTree(-18, 62, 1.15, false);
-      addShadeTree(42, 34, 0.95, false);
+      addShadeTree(45, 34, 0.95, false);
 
       scene.add(extGroup);
     }
@@ -3348,6 +3348,410 @@
     }
 
     // =========================================================================
+    // 9B. 30-FT MILD STEEL WATER TOWER WITH 7'x7' PLATFORM & 2 HOUSE CONNECTIONS
+    // =========================================================================
+    function buildWaterTowerStructure(group, gfY, ffY) {
+      const towerGrp = new THREE.Group();
+      const gY = -PLINTH;            // Ground level (-1.5 ft)
+      const towerH = 30.0;           // Exact 30'-0" structure height to platform deck top
+      const deckTopY = gY + towerH;  // 28.5 ft above gfY
+      const tCX = 34.4;              // Right-hand (East) side, clear of 29.87' roof eave & 41.87' boundary
+      const tCZ = 13.5;              // Towards rear of plot beside wet-wall utility core
+      const platHalf = 3.5;          // Exact 7'-0" x 7'-0" top platform
+      const legHalf = 3.1;           // Column centers (0.40' edge cantilever around columns)
+      const sh = { cast: true, receive: true };
+
+      const msSteelMat = new THREE.MeshStandardMaterial({
+        color: 0x363e47, roughness: 0.38, metalness: 0.82, envMapIntensity: 1.15
+      });
+      const msDarkMat = new THREE.MeshStandardMaterial({
+        color: 0x1d2228, roughness: 0.34, metalness: 0.86, envMapIntensity: 1.05
+      });
+      const deckPlateMat = new THREE.MeshStandardMaterial({
+        color: 0x454e58, roughness: 0.46, metalness: 0.78, envMapIntensity: 1.0
+      });
+      const riserPipeMat = new THREE.MeshStandardMaterial({
+        color: 0xc5cdd6, roughness: 0.28, metalness: 0.76, envMapIntensity: 1.25
+      });
+      const supplyPipeMat = new THREE.MeshStandardMaterial({
+        color: 0x2a5c8a, roughness: 0.38, metalness: 0.42, envMapIntensity: 1.05
+      });
+      const pumpBodyMat = new THREE.MeshStandardMaterial({
+        color: 0x1c4b75, roughness: 0.40, metalness: 0.65, envMapIntensity: 1.0
+      });
+      const brassMat = new THREE.MeshStandardMaterial({
+        color: 0xc89d42, roughness: 0.25, metalness: 0.86, envMapIntensity: 1.25
+      });
+      const valveRedMat = new THREE.MeshStandardMaterial({
+        color: 0xb92b27, roughness: 0.40, metalness: 0.25
+      });
+      buildDisposables.push(
+        msSteelMat, msDarkMat, deckPlateMat, riserPipeMat,
+        supplyPipeMat, pumpBodyMat, brassMat, valveRedMat
+      );
+
+      // Helper: oriented steel brace / pipe cylinder between two 3D points (in FEET)
+      const addSteelMember = (p1, p2, wFt, hFt, mat) => {
+        const a = new THREE.Vector3(p1[0] * FT, p1[1] * FT, p1[2] * FT);
+        const b = new THREE.Vector3(p2[0] * FT, p2[1] * FT, p2[2] * FT);
+        const len = a.distanceTo(b);
+        if (len < 1e-4) return;
+        const m = new THREE.Mesh(new THREE.BoxGeometry(wFt * FT, hFt * FT, len), mat);
+        m.position.copy(a).add(b).multiplyScalar(0.5);
+        m.lookAt(b);
+        m.castShadow = true;
+        m.receiveShadow = true;
+        towerGrp.add(m);
+      };
+
+      const addPipeRun = (p1, p2, radiusFt, mat) => {
+        const a = new THREE.Vector3(p1[0] * FT, p1[1] * FT, p1[2] * FT);
+        const b = new THREE.Vector3(p2[0] * FT, p2[1] * FT, p2[2] * FT);
+        const len = a.distanceTo(b);
+        if (len < 1e-4) return;
+        const cyl = new THREE.Mesh(
+          new THREE.CylinderGeometry(radiusFt * FT, radiusFt * FT, len, 14),
+          mat
+        );
+        cyl.position.copy(a).add(b).multiplyScalar(0.5);
+        cyl.quaternion.setFromUnitVectors(
+          new THREE.Vector3(0, 1, 0),
+          new THREE.Vector3().subVectors(b, a).normalize()
+        );
+        cyl.castShadow = true;
+        cyl.receiveShadow = true;
+        towerGrp.add(cyl);
+      };
+
+      const addElbowJoint = (pt, radiusFt, mat) => {
+        const sph = new THREE.Mesh(new THREE.SphereGeometry(radiusFt * 1.24 * FT, 12, 10), mat);
+        sph.position.set(pt[0] * FT, pt[1] * FT, pt[2] * FT);
+        sph.castShadow = true;
+        towerGrp.add(sph);
+      };
+
+      const addGateValve = (pt, axis, pipeRadiusFt) => {
+        const [vx, vy, vz] = pt;
+        const body = new THREE.Mesh(
+          new THREE.CylinderGeometry(pipeRadiusFt * 1.85 * FT, pipeRadiusFt * 1.85 * FT, 0.36 * FT, 12),
+          brassMat
+        );
+        body.position.set(vx * FT, vy * FT, vz * FT);
+        if (axis === 'X') body.rotation.z = Math.PI * 0.5;
+        else if (axis === 'Z') body.rotation.x = Math.PI * 0.5;
+        body.castShadow = true;
+        towerGrp.add(body);
+
+        const stemOff = axis === 'Y' ? [0.22, 0, 0] : [0, 0.24, 0];
+        const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.035 * FT, 0.035 * FT, 0.28 * FT, 8), brassMat);
+        stem.position.set((vx + stemOff[0]) * FT, (vy + stemOff[1]) * FT, (vz + stemOff[2]) * FT);
+        if (axis === 'Y') stem.rotation.z = Math.PI * 0.5;
+        towerGrp.add(stem);
+
+        const wheel = new THREE.Mesh(new THREE.TorusGeometry(0.18 * FT, 0.03 * FT, 8, 16), valveRedMat);
+        wheel.position.set(
+          (vx + stemOff[0] * 1.55) * FT,
+          (vy + stemOff[1] * 1.55) * FT,
+          (vz + stemOff[2] * 1.55) * FT
+        );
+        if (axis === 'Y') wheel.rotation.y = Math.PI * 0.5;
+        else wheel.rotation.x = Math.PI * 0.5;
+        wheel.castShadow = true;
+        towerGrp.add(wheel);
+      };
+
+      // 1. Four RCC Concrete Pedestal Footings + Anchor-Bolted MS Base Plates
+      const legCoords = [
+        [tCX - legHalf, tCZ - legHalf],
+        [tCX + legHalf, tCZ - legHalf],
+        [tCX - legHalf, tCZ + legHalf],
+        [tCX + legHalf, tCZ + legHalf]
+      ];
+      for (const [lx, lz] of legCoords) {
+        addBox(towerGrp, lx - 0.65, lx + 0.65, gY, gY + 0.85, lz - 0.65, lz + 0.65, MAT.concreteSlab, collidersGF, sh);
+        addBox(towerGrp, lx - 0.54, lx + 0.54, gY + 0.85, gY + 1.05, lz - 0.54, lz + 0.54, MAT.concreteSlab, null, sh);
+        addBox(towerGrp, lx - 0.45, lx + 0.45, gY + 1.05, gY + 1.14, lz - 0.45, lz + 0.45, msDarkMat, null, sh);
+        for (const [bx, bz] of [[-0.34, -0.34], [0.34, -0.34], [-0.34, 0.34], [0.34, 0.34]]) {
+          addBox(towerGrp, lx + bx - 0.04, lx + bx + 0.04, gY + 1.14, gY + 1.22, lz + bz - 0.04, lz + bz + 0.04, msDarkMat, null, sh);
+        }
+        // 2. Main Vertical Mild Steel Column (SHS 4.5"x4.5" equivalent + flange ribs)
+        addBox(towerGrp, lx - 0.19, lx + 0.19, gY + 1.14, deckTopY - 0.40, lz - 0.19, lz + 0.19, msSteelMat, null, sh);
+      }
+
+      // 3. Five Structural Truss Tiers: Horizontal MS Tie Girts + Diagonal X-Bracing on All 4 Sides
+      const tiers = 5;
+      const braceStartY = gY + 1.25;
+      const braceEndY = deckTopY - 0.45;
+      const bayH = (braceEndY - braceStartY) / tiers;
+      const tierYs = Array.from({ length: tiers + 1 }, (_, i) => braceStartY + i * bayH);
+
+      const xMinLeg = tCX - legHalf, xMaxLeg = tCX + legHalf;
+      const zMinLeg = tCZ - legHalf, zMaxLeg = tCZ + legHalf;
+
+      for (let t = 1; t < tiers; t++) {
+        const ty = tierYs[t];
+        // Perimeter horizontal C-channel tie girts
+        addBox(towerGrp, xMinLeg - 0.18, xMaxLeg + 0.18, ty - 0.13, ty + 0.13, zMinLeg - 0.10, zMinLeg + 0.10, msSteelMat, null, sh);
+        addBox(towerGrp, xMinLeg - 0.18, xMaxLeg + 0.18, ty - 0.13, ty + 0.13, zMaxLeg - 0.10, zMaxLeg + 0.10, msSteelMat, null, sh);
+        addBox(towerGrp, xMinLeg - 0.10, xMinLeg + 0.10, ty - 0.13, ty + 0.13, zMinLeg - 0.18, zMaxLeg + 0.18, msSteelMat, null, sh);
+        addBox(towerGrp, xMaxLeg - 0.10, xMaxLeg + 0.10, ty - 0.13, ty + 0.13, zMinLeg - 0.18, zMaxLeg + 0.18, msSteelMat, null, sh);
+        // Corner bolted gusset collars
+        for (const [lx, lz] of legCoords) {
+          addBox(towerGrp, lx - 0.25, lx + 0.25, ty - 0.18, ty + 0.18, lz - 0.25, lz + 0.25, msDarkMat, null, sh);
+        }
+      }
+
+      // Cross X-bracing diagonals on every bay & central gusset plates
+      const facePairs = [
+        [[xMinLeg, zMinLeg], [xMaxLeg, zMinLeg], 'X'],
+        [[xMinLeg, zMaxLeg], [xMaxLeg, zMaxLeg], 'X'],
+        [[xMinLeg, zMinLeg], [xMinLeg, zMaxLeg], 'Z'],
+        [[xMaxLeg, zMinLeg], [xMaxLeg, zMaxLeg], 'Z']
+      ];
+      for (let t = 0; t < tiers; t++) {
+        const y0 = tierYs[t];
+        const y1 = tierYs[t + 1];
+        const yMid = (y0 + y1) * 0.5;
+        for (const [[ax, az], [bx, bz], axis] of facePairs) {
+          addSteelMember([ax, y0, az], [bx, y1, bz], 0.13, 0.11, msSteelMat);
+          addSteelMember([bx, y0, bz], [ax, y1, az], 0.13, 0.11, msSteelMat);
+          const mx = (ax + bx) * 0.5, mz = (az + bz) * 0.5;
+          if (axis === 'X') {
+            addBox(towerGrp, mx - 0.22, mx + 0.22, yMid - 0.22, yMid + 0.22, mz - 0.08, mz + 0.08, msDarkMat, null, sh);
+          } else {
+            addBox(towerGrp, mx - 0.08, mx + 0.08, yMid - 0.22, yMid + 0.22, mz - 0.22, mz + 0.22, msDarkMat, null, sh);
+          }
+        }
+      }
+
+      // 4. 30-ft High 7'x7' Top Steel Platform Deck, Supporting Joists & Safety Guardrail
+      const pX1 = tCX - platHalf, pX2 = tCX + platHalf;
+      const pZ1 = tCZ - platHalf, pZ2 = tCZ + platHalf;
+      // Perimeter MS I-beam skirt frame
+      addBox(towerGrp, pX1, pX2, deckTopY - 0.45, deckTopY - 0.06, pZ1, pZ1 + 0.24, msSteelMat, null, sh);
+      addBox(towerGrp, pX1, pX2, deckTopY - 0.45, deckTopY - 0.06, pZ2 - 0.24, pZ2, msSteelMat, null, sh);
+      addBox(towerGrp, pX1, pX1 + 0.24, deckTopY - 0.45, deckTopY - 0.06, pZ1, pZ2, msSteelMat, null, sh);
+      addBox(towerGrp, pX2 - 0.24, pX2, deckTopY - 0.45, deckTopY - 0.06, pZ1, pZ2, msSteelMat, null, sh);
+      // 3 Transverse tank-load support joist I-beams
+      for (const jz of [tCZ - 2.0, tCZ, tCZ + 2.0]) {
+        addBox(towerGrp, pX1 + 0.20, pX2 - 0.20, deckTopY - 0.42, deckTopY - 0.08, jz - 0.12, jz + 0.12, msSteelMat, null, sh);
+      }
+      // Checkered MS Deck Plate (Top surface at exact gY + 30.0 ft!)
+      addBox(towerGrp, pX1, pX2, deckTopY - 0.08, deckTopY, pZ1, pZ2, deckPlateMat, null, sh);
+      for (let gx = pX1 + 0.5; gx <= pX2 - 0.5; gx += 1.0) {
+        addBox(towerGrp, gx - 0.04, gx + 0.04, deckTopY, deckTopY + 0.015, pZ1 + 0.15, pZ2 - 0.15, msDarkMat, null, { cast: false, receive: true });
+      }
+
+      // Platform Safety Guardrail (3'-0" high with kick-plate & ladder entry gap on East face)
+      const railH = 3.0;
+      const addPlatformRailSeg = (x1, z1, x2, z2) => {
+        const isX = Math.abs(z2 - z1) < 0.05;
+        if (isX) {
+          addBox(towerGrp, x1, x2, deckTopY, deckTopY + 0.30, z1 - 0.03, z1 + 0.03, msSteelMat, null, sh);
+          addBox(towerGrp, x1, x2, deckTopY + 1.50, deckTopY + 1.58, z1 - 0.04, z1 + 0.04, msSteelMat, null, sh);
+          addBox(towerGrp, x1, x2, deckTopY + railH - 0.10, deckTopY + railH, z1 - 0.05, z1 + 0.05, msSteelMat, null, sh);
+        } else {
+          addBox(towerGrp, x1 - 0.03, x1 + 0.03, deckTopY, deckTopY + 0.30, z1, z2, msSteelMat, null, sh);
+          addBox(towerGrp, x1 - 0.04, x1 + 0.04, deckTopY + 1.50, deckTopY + 1.58, z1, z2, msSteelMat, null, sh);
+          addBox(towerGrp, x1 - 0.05, x1 + 0.05, deckTopY + railH - 0.10, deckTopY + railH, z1, z2, msSteelMat, null, sh);
+        }
+      };
+      addPlatformRailSeg(pX1 + 0.08, pZ1 + 0.08, pX2 - 0.08, pZ1 + 0.08);       // North
+      addPlatformRailSeg(pX1 + 0.08, pZ2 - 0.08, pX2 - 0.08, pZ2 - 0.08);       // South
+      addPlatformRailSeg(pX1 + 0.08, pZ1 + 0.08, pX1 + 0.08, pZ2 - 0.08);       // West
+      addPlatformRailSeg(pX2 - 0.08, pZ1 + 0.08, pX2 - 0.08, tCZ - 1.10);       // East N of ladder
+      addPlatformRailSeg(pX2 - 0.08, tCZ + 1.10, pX2 - 0.08, pZ2 - 0.08);       // East S of ladder
+      const postPts = [
+        [pX1 + 0.08, pZ1 + 0.08], [tCX, pZ1 + 0.08], [pX2 - 0.08, pZ1 + 0.08],
+        [pX1 + 0.08, tCZ], [pX1 + 0.08, pZ2 - 0.08], [tCX, pZ2 - 0.08],
+        [pX2 - 0.08, pZ2 - 0.08], [pX2 - 0.08, tCZ - 1.10], [pX2 - 0.08, tCZ + 1.10]
+      ];
+      for (const [px, pz] of postPts) {
+        addBox(towerGrp, px - 0.06, px + 0.06, deckTopY, deckTopY + railH, pz - 0.06, pz + 0.06, msDarkMat, null, sh);
+      }
+
+      // 5. Fixed MS Caged Maintenance Ladder (East Face, X = pX2 + 0.35)
+      const ladX = pX2 + 0.35;
+      for (const lz of [tCZ - 0.72, tCZ + 0.72]) {
+        addBox(towerGrp, ladX - 0.04, ladX + 0.04, gY + 0.25, deckTopY + 3.20, lz - 0.06, lz + 0.06, msSteelMat, null, sh);
+      }
+      collidersGF.push({ minX: pX2 - 0.1, maxX: ladX + 0.35, minZ: tCZ - 0.9, maxZ: tCZ + 0.9 });
+      // Ladder horizontal stand-off brackets & rungs every 1.0 ft
+      for (let ry = gY + 1.0; ry <= deckTopY + 0.1; ry += 1.0) {
+        addPipeRun([ladX, ry, tCZ - 0.72], [ladX, ry, tCZ + 0.72], 0.042, msSteelMat);
+      }
+      for (const ry of [gY + 6.9, gY + 12.6, gY + 18.3, gY + 24.0, deckTopY - 0.25]) {
+        for (const lz of [tCZ - 0.72, tCZ + 0.72]) {
+          addBox(towerGrp, pX2 - 0.25, ladX, ry - 0.06, ry + 0.06, lz - 0.05, lz + 0.05, msDarkMat, null, sh);
+        }
+      }
+      // Safety cage hoops & vertical guard flat-bars from +9 ft upward
+      const cageR = 1.15;
+      const cageCX = ladX + 0.95;
+      for (let cy = gY + 9.0; cy <= deckTopY + 3.0; cy += 4.0) {
+        const ring = new THREE.Mesh(new THREE.TorusGeometry(cageR * FT, 0.035 * FT, 6, 16, Math.PI * 1.15), msSteelMat);
+        ring.position.set(cageCX * FT, cy * FT, tCZ * FT);
+        ring.rotation.x = Math.PI * 0.5;
+        ring.rotation.z = -Math.PI * 0.575;
+        ring.castShadow = true;
+        towerGrp.add(ring);
+      }
+      for (const ang of [-0.95, -0.48, 0, 0.48, 0.95]) {
+        const vx = cageCX + Math.cos(ang) * cageR;
+        const vz = tCZ + Math.sin(ang) * cageR;
+        addBox(towerGrp, vx - 0.025, vx + 0.025, gY + 9.0, deckTopY + 3.0, vz - 0.025, vz + 0.025, msDarkMat, null, sh);
+      }
+
+      // 6. Ribbed Overhead Water Tank Sitting on the 7'x7' Platform
+      for (const sz of [tCZ - 1.35, tCZ + 1.35]) {
+        addBox(towerGrp, tCX - 2.65, tCX + 2.65, deckTopY, deckTopY + 0.28, sz - 0.14, sz + 0.14, msDarkMat, null, sh);
+      }
+      const tankBaseY = deckTopY + 0.28;
+      const tankR = 2.45;
+      const tankBodyH = 5.10;
+      const tankBody = new THREE.Mesh(
+        new THREE.CylinderGeometry(tankR * FT, tankR * FT, tankBodyH * FT, 28),
+        MAT.waterTankBlue
+      );
+      tankBody.position.set(tCX * FT, (tankBaseY + tankBodyH * 0.5) * FT, tCZ * FT);
+      tankBody.castShadow = true;
+      tankBody.receiveShadow = true;
+      towerGrp.add(tankBody);
+      // Molded horizontal stiffening rib rings
+      for (const ry of [0.85, 2.05, 3.25, 4.45]) {
+        const rib = new THREE.Mesh(
+          new THREE.CylinderGeometry((tankR + 0.055) * FT, (tankR + 0.055) * FT, 0.16 * FT, 28),
+          MAT.waterTankBlue
+        );
+        rib.position.set(tCX * FT, (tankBaseY + ry) * FT, tCZ * FT);
+        towerGrp.add(rib);
+      }
+      // Top beveled dome shoulder & threaded inspection manhole cover
+      const tankCone = new THREE.Mesh(
+        new THREE.CylinderGeometry((tankR - 0.35) * FT, tankR * FT, 0.42 * FT, 28),
+        MAT.waterTankBlue
+      );
+      tankCone.position.set(tCX * FT, (tankBaseY + tankBodyH + 0.21) * FT, tCZ * FT);
+      tankCone.castShadow = true;
+      towerGrp.add(tankCone);
+      const manhole = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.95 * FT, 0.95 * FT, 0.26 * FT, 20),
+        msDarkMat
+      );
+      manhole.position.set(tCX * FT, (tankBaseY + tankBodyH + 0.52) * FT, tCZ * FT);
+      manhole.castShadow = true;
+      towerGrp.add(manhole);
+
+      // 7. CONNECTION 1 — Pumped-Up Riser (Ground Monoblock Water Pump -> Top of Tank)
+      // Concrete pump plinth beside SW tower leg + ground bore/sump cover plate
+      const pumpX = 31.35, pumpZ = 18.4;
+      addBox(towerGrp, pumpX - 1.15, pumpX + 1.15, gY, gY + 0.50, pumpZ - 0.80, pumpZ + 0.80, MAT.concreteSlab, collidersGF, sh);
+      addBox(towerGrp, pumpX + 0.85, pumpX + 2.15, gY, gY + 0.12, pumpZ - 0.65, pumpZ + 0.65, msDarkMat, null, sh);
+
+      // Electric Booster / Centrifugal Monoblock Pump Body
+      const motor = new THREE.Mesh(new THREE.CylinderGeometry(0.42 * FT, 0.42 * FT, 1.15 * FT, 16), pumpBodyMat);
+      motor.rotation.z = Math.PI * 0.5;
+      motor.position.set((pumpX - 0.35) * FT, (gY + 0.98) * FT, pumpZ * FT);
+      motor.castShadow = true;
+      towerGrp.add(motor);
+      const volute = new THREE.Mesh(new THREE.CylinderGeometry(0.50 * FT, 0.50 * FT, 0.36 * FT, 16), pumpBodyMat);
+      volute.rotation.z = Math.PI * 0.5;
+      volute.position.set((pumpX + 0.35) * FT, (gY + 1.00) * FT, pumpZ * FT);
+      volute.castShadow = true;
+      towerGrp.add(volute);
+      addBox(towerGrp, pumpX - 0.55, pumpX + 0.50, gY + 0.50, gY + 0.66, pumpZ - 0.36, pumpZ + 0.36, msDarkMat, null, sh);
+
+      // Suction pipe from bore/sump pit to pump volute
+      const sumpPit = [pumpX + 1.50, gY + 0.10, pumpZ];
+      addPipeRun([pumpX + 0.52, gY + 1.00, pumpZ], [pumpX + 1.50, gY + 1.00, pumpZ], 0.085, riserPipeMat);
+      addElbowJoint([pumpX + 1.50, gY + 1.00, pumpZ], 0.085, riserPipeMat);
+      addPipeRun([pumpX + 1.50, gY + 1.00, pumpZ], sumpPit, 0.085, riserPipeMat);
+
+      // Delivery Riser Line up SW tower leg to top of tank
+      const rRad = 0.08;
+      const rX = 30.75, rZ = 16.55;
+      const riserTopY = tankBaseY + 6.05;
+      const rPts = [
+        [pumpX + 0.35, gY + 1.46, pumpZ],
+        [pumpX + 0.35, gY + 2.75, pumpZ],
+        [pumpX + 0.35, gY + 2.75, rZ],
+        [rX, gY + 2.75, rZ],
+        [rX, riserTopY, rZ],
+        [tCX - 1.15, riserTopY, rZ],
+        [tCX - 1.15, riserTopY, tCZ + 1.15],
+        [tCX - 1.15, tankBaseY + tankBodyH + 0.18, tCZ + 1.15]
+      ];
+      for (let i = 0; i < rPts.length - 1; i++) {
+        addPipeRun(rPts[i], rPts[i + 1], rRad, riserPipeMat);
+        if (i > 0) addElbowJoint(rPts[i], rRad, riserPipeMat);
+      }
+      addGateValve([pumpX + 0.35, gY + 2.15, pumpZ], 'Y', rRad);
+      // Tank top inlet bulkhead collar
+      const inCollar = new THREE.Mesh(new THREE.CylinderGeometry(0.18 * FT, 0.18 * FT, 0.16 * FT, 14), brassMat);
+      inCollar.position.set((tCX - 1.15) * FT, (tankBaseY + tankBodyH + 0.28) * FT, (tCZ + 1.15) * FT);
+      towerGrp.add(inCollar);
+
+      // Riser steel U-clamps tied to tower tiers
+      for (let t = 1; t <= tiers; t++) {
+        addBox(towerGrp, rX - 0.12, xMinLeg, tierYs[t] - 0.06, tierYs[t] + 0.06, rZ - 0.10, rZ + 0.10, msDarkMat, null, sh);
+      }
+
+      // 8. CONNECTION 2 — Gravity Supply Line to House (Tank Bottom -> House East Wet-Wall Manifold)
+      const sRad = 0.095;
+      const sX = 30.72, sZ = 15.50;
+      const outY = tankBaseY + 0.45;
+      const headerY = ffY - 1.35; // Cleanly above walkway clearance, aligned below FF slab
+      const sPts = [
+        [tCX - tankR + 0.04, outY, sZ],
+        [sX, outY, sZ],
+        [sX, headerY, sZ],
+        [PLAN_W + 0.16, headerY, sZ]
+      ];
+      for (let i = 0; i < sPts.length - 1; i++) {
+        addPipeRun(sPts[i], sPts[i + 1], sRad, supplyPipeMat);
+        if (i > 0) addElbowJoint(sPts[i], sRad, supplyPipeMat);
+      }
+      // Tank outlet bulkhead flange & main brass gate valve
+      const outFlange = new THREE.Mesh(new THREE.CylinderGeometry(0.22 * FT, 0.22 * FT, 0.14 * FT, 14), brassMat);
+      outFlange.rotation.z = Math.PI * 0.5;
+      outFlange.position.set((tCX - tankR - 0.02) * FT, outY * FT, sZ * FT);
+      towerGrp.add(outFlange);
+      addGateValve([31.38, outY, sZ], 'X', sRad);
+
+      // Vertical air-release breather standpipe above supply outlet
+      addPipeRun([30.98, outY, sZ], [30.98, tankBaseY + 6.15, sZ], 0.055, supplyPipeMat);
+      addPipeRun([30.98, tankBaseY + 6.15, sZ], [31.32, tankBaseY + 6.15, sZ], 0.055, supplyPipeMat);
+      addElbowJoint([30.98, tankBaseY + 6.15, sZ], 0.055, supplyPipeMat);
+
+      // Supply downcomer U-clamps tied to tower tiers & horizontal pipe bridge angle support
+      for (let t = 2; t <= tiers; t++) {
+        addBox(towerGrp, sX - 0.12, xMinLeg, tierYs[t] - 0.06, tierYs[t] + 0.06, sZ - 0.10, sZ + 0.10, msDarkMat, null, sh);
+      }
+      // MS angle bracket supporting the overhead bridge span from tower to house East wall
+      addBox(towerGrp, PLAN_W, sX + 0.45, headerY - 0.22, headerY - 0.10, sZ - 0.10, sZ + 0.10, msSteelMat, null, sh);
+      addSteelMember([PLAN_W, headerY - 1.45, sZ], [PLAN_W + 1.35, headerY - 0.18, sZ], 0.10, 0.10, msSteelMat);
+
+      // Exterior Wall Distribution Manifold branching into FF & GF East Wet-Wall Entries
+      const wallX = PLAN_W + 0.16;
+      const gfEntryY = gfY + 3.80;
+      const ffEntryY = ffY + 2.20;
+      addPipeRun([wallX, gfEntryY, sZ], [wallX, ffEntryY, sZ], sRad, supplyPipeMat);
+      addElbowJoint([wallX, gfEntryY, sZ], sRad, supplyPipeMat);
+      addElbowJoint([wallX, ffEntryY, sZ], sRad, supplyPipeMat);
+
+      for (const entryY of [gfEntryY, ffEntryY]) {
+        addPipeRun([wallX, entryY, sZ], [PLAN_W - 0.12, entryY, sZ], sRad * 0.9, supplyPipeMat);
+        addGateValve([wallX + 0.02, entryY - 0.45 * (entryY > headerY ? 1 : -1), sZ], 'Y', sRad);
+        const wallEsc = new THREE.Mesh(new THREE.CylinderGeometry(0.24 * FT, 0.24 * FT, 0.12 * FT, 14), msDarkMat);
+        wallEsc.rotation.z = Math.PI * 0.5;
+        wallEsc.position.set((PLAN_W + 0.04) * FT, entryY * FT, sZ * FT);
+        towerGrp.add(wallEsc);
+      }
+
+      group.add(towerGrp);
+    }
+
+    // =========================================================================
     // 10. COMPLETE TWO-STORY HOUSE BUILDER (Rebuilds Dynamically on Height Change)
     // =========================================================================
     function rebuildHouse() {
@@ -4052,6 +4456,11 @@
       // I. FURNITURE, APPLIANCES, BATHROOM FIXTURES & ACCURATE ELECTRICAL SWITCHES
       // -----------------------------------------------------------------------
       buildAllInteriorFurnitureAndSwitches(houseGroup, gfY, ffY, H);
+
+      // -----------------------------------------------------------------------
+      // J. 30-FT MILD STEEL WATER TOWER & 2 HOUSE PLUMBING CONNECTIONS (EAST REAR)
+      // -----------------------------------------------------------------------
+      buildWaterTowerStructure(houseGroup, gfY, ffY);
 
       scene.add(houseGroup);
       applyLightingMood(lightingMood, false);
